@@ -1215,45 +1215,36 @@ reqHMACkey:
 231d7eadb408c091
 ce19ca915b715985
 
-= Keyserver Protocol Summary =
+# Keyserver Protocol Summary
 
 * POST /account/create (email,srpV,srpSalt) -> ok (server sends verification email)
-
   * creates a user account
 * GET /account/devices [sessionToken] () -> list of devices
 * GET /account/keys [keyFetchToken,needs-verf] () -> kA/wrap(kB)
-
   * single-use, only if email is verified, encrypted results
 * POST /account/reset [authed+encrypted by accountResetToken] (wrap(kB),srpV,srpSalt) -> ok
-
   * single-use, does not require email to be verified, revoke all tokens for account, send notification email to user
 * POST /account/delete [authToken] () -> ok, account deleted
 * POST /auth/start (email) -> srpToken,SRP stuff
 * POST /auth/finish (srpToken,SRP stuff,deviceInfo) -> authToken
 * POST /session/create [authToken] () -> keyFetchToken, sessionToken
 * POST /session/destroy [sessionToken] () -> ok
-
   * for detaching a device, destroy all tokens
 * POST /recovery_email/status [sessionToken] () -> "verified" status of email
-
   *  use "Accept: text/event-stream" header for server-sent-events; server will send "update" event with the new content of the resource any time it changes.
 * POST /recovery_email/resend_code [sessionToken] () -> re-send verification email
 * POST /recovery_email/verify_code (code) -> set "verified" flag
-
   * this code will come from a clickable link and is an unauthenticated endpoint
   * this could maybe take the recovery method if that would be helpful
   * sets verified flag on recovery method
 * POST /certificate/sign [sessionToken,needs-verf] (pubkey) -> cert
-
   * only if recovery email is verified
 * POST /password/change/start [authToken,needs-verf] () -> accountResetToken, keyFetchToken
 * POST /password/forgot/send_code () -> forgotPasswordToken
-
   * sends code to recovery method (email for now, maybe SMS later)
   * this is a short code, not a clickable link
 * POST /password/forgot/resend_code (forgotPasswordToken) -> re-sends code
 * POST /password/forgot/verify_code (forgotPasswordToken, code) -> accountResetToken
-
   * sets verified flag on recovery method
 * POST /get_random_bytes
 
@@ -1267,7 +1258,6 @@ Create account
 * POST /auth/finish (srpToken,SRP stuff,deviceInfo) -> authToken
 * POST /session/create [authed with authToken]() -> keyFetchToken, sessionToken
 * GET /recovery_email/status [sessionToken] () -> "verified" status
-
   * (optional, only if user requests resend) POST /recovery_email/resend_code [sessionToken]() -> ok
   * POST /recovery_email/verify_code (code) -> ok
 * GET /account/keys [keyFetchToken] () -> kA/wrap(kB)
@@ -1280,7 +1270,6 @@ Attach to new device
 * POST /auth/finish (srpToken,SRP stuff,deviceInfo) -> authToken
 * POST /session/create [authToken] () -> keyFetchToken, sessionToken
 * GET /account/keys [keyFetchToken] () -> kA/wrap(kB)
-
   * (if unverified-error, do waitUntilEmailVerified, then try again)
 * POST /certificate/sign [sessionToken] (pubkey) -> cert
 
