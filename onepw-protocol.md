@@ -1,4 +1,4 @@
-= PiCL Key Server / IdP Protocol =
+# PiCL Key Server / IdP Protocol
 
 NOTE: This specification is slowly converging on stability (31-Jul-2013). Several pieces are not yet complete. If you write any code based on this design, keep a close eye on this page and/or contact me (warner) on the #picl IRC channel to learn about changes. Eventually this will be nailed down and should serve as a stable spec for the PICL keyserver/IdP protocol.
 
@@ -14,7 +14,7 @@ Remaining TODO items:
 * decide how to rate-limit account-creation calls
 * confirm this is actually implementable inside Firefox (especially w.r.t. NSS and Android/Java crypto)
 
-= Creating The Account =
+# Creating The Account
 
 The first act performed by a user is to create the account. They enter email+password into their browser, which then does the following steps:
 
@@ -28,7 +28,7 @@ The first act performed by a user is to create the account. They enter email+pas
 
 The server, when creating a new account, creates both kA and wrap(kB) as randomly-generated 256-bit (32-byte) strings. It stores these, along with all the remaining values, indexed by email, in the account table where they can be retrieved by getToken later.
 
-== Email Verification ==
+## Email Verification
 
 To prevent fixation attacks, we require new accounts to verify their configured recovery email address before letting them learn the generated keys or obtain a signed certificate. Nevertheless, we wish clients to forget the user's password while they wait for email verification to complete. To achieve this, clients can obtain a sessionToken before verification, but most APIs that require it will raise errors until verification is finished.
 
@@ -36,13 +36,13 @@ The server will send email with a URL that contains a long random "verification 
 
 After the client submits /account/create, it performs the "/session/auth" login sequence below to obtain a sessionToken. It then polls the "GET /account/recovery_methods" (which requires a sessionToken but not account verification) until the user clicks the email link and the API reports verification is complete. Then the client uses "GET /account/keys" and "POST /certificate/sign", described below, to obtain kA, kB, and a signed certificate to talk to the storage server.
 
-= Login: Obtaining the authToken =
+# Login: Obtaining the authToken
 
 To connect a browser to an existing account, we use the following login protocol to transform an email+password pair into a single-use authToken. We will use this in the next section to create a session, from which we can obtain encryption keys and signed certificates.
 
 This protocol starts by using key-stretching to transform the email+password into a "stretchedPW", then feeds this into an SRP protocol to get the authToken.
 
-[[File:PICL-IdPAuth-auth-start.png|IdP Auth Protocol]]
+[[images/PICL-IdPAuth-auth-start.png]]
 
 This authToken can be used (once) to do one of the following:
 
@@ -52,19 +52,19 @@ This authToken can be used (once) to do one of the following:
 
 The protocol is designed to enable parallelism between key-stretching and the initial network messages, to reduce the time it takes to connect a browser to the account. In total, the browser requires five messages in four roundtrips (1: /auth/start, 2: /auth/finish, 3: /session/create, 4: /account/keys and /certificate/sign in parallel) before it is ready to talk to the storage server.
 
-== /auth/start ==
+## /auth/start
 
 As soon as the user finishes typing in the email address, the client should send it in the "/auth/start" message to the keyserver. The response will include a set of parameters that are needed for key-stretching (described below), and the common parameters used by both sides of the SRP protocol to follow. These are simply looked up in a database entry for the client, along with an account-id. It must also include an allocated loginSRPToken that is used to associate this request with the subsequent /auth/finish request. Finally, the response also includes the server's contribution to the SRP protocol ("srpB"), which is calculated on the server based upon a random value that it remembers in the session.
 
 To mitigate DoS abuse, /auth/start may also require a proof-of-work string, described below.
 
-== Client-Side Key Stretching ==
+## Client-Side Key Stretching
 
 "Key Stretching" is the practice of running a password through a computationally-expensive one-way function before using it for encryption or authentication. The goal is to make brute-force dictionary attacks more expensive, by raising the cost of testing each guess.
 
-To protect the user's class-B data against compromises of our keyserver, we perform this key stretching on the client, rather than on the server. We use the memory-hard "scrypt" function (pronounced "ess-crypt") for this purpose, as motivated by the attacker-cost studies in [[Identity/CryptoIdeas/01-PBKDF-scrypt]]. Slower (low-RAM) devices can still participate by outsourcing the scrypt step to an "scrypt helper". To provide at least minimal protection against a compromise of this helper, we sandwich the scrypt step between two PBKDF2 steps. The complete protocol looks like this:
+To protect the user's class-B data against compromises of our keyserver, we perform this key stretching on the client, rather than on the server. We use the memory-hard "scrypt" function (pronounced "ess-crypt") for this purpose, as motivated by the attacker-cost studies in [Identity/CryptoIdeas/01-PBKDF-scrypt](https://wiki.mozilla.org/Identity/CryptoIdeas/01-PBKDF-scrypt). Slower (low-RAM) devices can still participate by outsourcing the scrypt step to an "scrypt helper". To provide at least minimal protection against a compromise of this helper, we sandwich the scrypt step between two PBKDF2 steps. The complete protocol looks like this:
 
-[[File:PICL-IdPAuth-stretch-KDF.png|Stretching KDF]]
+[[PICL-IdPAuth-stretch-KDF.png]]
 
 Our initial parameter choices for this stretching are to use 20000 iterations of PBKDF2 on each side (40k in all), and to run scrypt with N/r/p set to 64k/8/1. This requires roughly 60MB of RAM for about 1.3 seconds on a 1.8GHz Intel Atom linux box (it will run faster, but use the same memory, on more modern CPUs). We are still studying performance on various platforms to decide what parameters to use in V1: lowering them speeds up the login process, but reduces security (by reducing the cost of an dictionary attack).
 
@@ -72,9 +72,9 @@ Since the stretching is expected to take a second or two, the client can optimis
 
 After "stretchedPW" is derived, a second HKDF call is used to derive "srpPW" and "unwrapBKey" which will be used later.
 
-[[File:PICL-IdPAuth-main-KDF.png|masterKey KDF]]
+[[PICL-IdPAuth-main-KDF.png]]
 
-== SRP Protocol Details ==
+## SRP Protocol Details
 
 The PiCL client uses the SRP protocol (http://srp.stanford.edu/) to prove that it knows the (stretched) account password without revealing the actual password (or information enabling a brute-force attack) to the server or any eavesdroppers. 
 
@@ -87,31 +87,31 @@ The basic idea is that we're using the main-KDF output "srpPW" as a password for
 Note that SRP-6a uses a "k" value which basically encodes the group being used ("N" and "g"). Since all PICL accounts use the same 2048-bit group, they will all use the same "k" value (not to be confused with the per-session shared-secret "K" key that emerges from the protocol). This group's "k" integer is (as a base-10 number):
 2590038599070950300691544216303772122846747035652616593381637186118123578112
 
-=== SRP Verifier Calculation ===
+### SRP Verifier Calculation
 
 When the client first creates the account, it must combine the account email address, the stretched password (srpPW), and a randomly-generated srpSalt, to compute the srpVerifier. The server will use this verifier later, to check whether or not the client really knows the password.
 
 If the server is compromised and an attacker learns the srpVerifier for a given account, they cannot use this to directly log in (the verifier is not "password-equivalent"), but it does allow them to perform an offline brute-force attack against the user's password. In this respect, it is similar to a traditional hashed password. We make these attacks somewhat more expensive by performing the client-side stretching described above, instead of using the raw user password in the SRP calculation.
 
-[[File:PICL-IdPAuth-SRP-Verifier.png|client-side SRP Verifier calculation]]
+[[PICL-IdPAuth-SRP-Verifier.png]]
 
 Test vectors are provided at the end of this page. The protocol requires that several values ("a", "b", "srpSalt") are chosen randomly, but for illustrative purposes, the test vectors use carefully-crafted non-random values. For the user's sake, please ensure implementations use proper random values instead of simply copying the test vectors.
 
 The client sends srpSalt and srpVerifier to the server when it creates the account. It will also re-compute the 'x' value (as an integer) during sign-in. The server will convert the srpVerifier string back into an integer ('v') for use during its own sign-in calculations.
 
-=== SRP Server-side Sign-In Flow ===
+### SRP Server-side Sign-In Flow
 
 When the user connects a new device to their account, they use the /auth/start API to start the SRP protocol. This sends the account email address to the server. The server looks up the stored srpVerifier for this account, creates a random 'b' integer, performs some math to compute the "B" number, then converts B into a string known as "srpB". "srpB" is returned to the client, along with srpSalt and the key-stretching parameters. "b" and "srpB" are retained for the subsequent /auth/finish call. '''Note that it is critical that the "b" integer remain secret on the server.''' The server also allocates a random loginSRPToken to connect the two calls.
 
-[[File:PICL-IdPAuth-SRP-Server.png|server-side SRP]]
+[[PICL-IdPAuth-SRP-Server.png]]
 
 Later, /auth/start will be called with the client's srpA string and its M1 key-confirmation string. srpA is combined with srpB to calculate the "u" integer. srpA is also turned into an integer and used to compute the shared-secret "S" integer. S is then used to compute the shared key "srpK", which is the output of the SRP process.
 
-=== SRP Client Calculation ===
+### SRP Client Calculation
 
 While the client is waiting for the response to /auth/start, it begins its key-stretching calculations. Everything else must wait until the response to /auth/start arrives, which includes the key-stretching parameters (which are retroactively confirmed), srpSalt, and the server's generated srpB value.
 
-[[File:PICL-IdPAuth-SRP-Client.png|client-side SRP]]
+[[PICL-IdPAuth-SRP-Client.png]]
 
 Once the client knows srpSalt, it computes the same "x" integer as it did in the middle of the srpVerifier calculation. It also converts srpB into an integer named "B". Then it creates a random "a" integer, uses it to compute the string "srpA", then combines srpA with the server's srpB to compute the "u" integer. It then combines the static "k", the password-derived "x", the combined "u", and the server's "B", together with some magic math, to derive the "S" integer. If everything went well, the client will compute the same "S" value as the server did. If not (the password was wrong, or the client is talking to a fake server that doesn't really know srpVerifier), then the two "S" values will not match.
 
@@ -121,7 +121,7 @@ To safely tell if the "S" values match, both client and server combine srpA, srp
 
 Both client and server also hash "S" into "srpK". This is the shared session key, from which specific message encryption and MAC keys are derived (as described below).
 
-=== SRP Notes ===
+### SRP Notes
 
 The SRP "g" (generator) and "N" (prime modulus) should use the 2048-bit value from RFC 5054 Appendix A. Clients should not accept arbitrary g/N values (to protect against small primes, non-primes, and non-generators). In the future we might allow alternate parameter sets, in which case the server's first response should indicate which parameter set to use.
 
@@ -138,7 +138,7 @@ Outstanding crypto questions:
 * How exactly should the "a" and "b" integers be generated? The issue is of how much bias SRP can tolerate. Ideally these integers are uniformly distributed from 1 to N-1 (inclusive). The only way to obtain a purely uniform distribution from a source of random bytes is try-try-again: pick a (integral-number-of-bytes) number, compare it to the desired range, try again if it falls outside the range. If you get unlucky, this can take a lot of guesses, depending upon how close the range is to a power of two. ECDSA implementations tend to pick a number twice as long as the modulus and then modulo it down (rand(2^4096) % N), which yields a tiny fraction of a bit of bias. The cheaper approach is to do the same with a number of equal length (rand(2^2048) % N), which imposes more bias. Some SRP implementations appear to be satisfied by rand(2^256). We need more review here.
 * The original SRP papers defined M1=H(A+B+S) as we use here, but other implementation (in particular RFC2945) uses a curious construct that includes the username, the salt, and an odd XOR combination of N and g. We need to decide what to use for M1.
 
-== /auth/finish ==
+## /auth/finish
 
 The client-side SRP calculation results in two values that are sent to the server in the /auth/finish message: "srpA" and "srpM1". "A" is the client's contribution to the SRP protocol. "M1" is an output of this protocol, and proves (to the server) that this client knew the right password.
 
@@ -148,28 +148,28 @@ The server then allocates a single-use 32-byte random token named "authToken". I
 
 All tokens have an associated tokenID, described below. The server needs to maintain a table that maps the tokenID to the token itself, so it can derive other values from the token later. The tokens are also associated with a specific account, so later API requests do not specify an email address or account ID.
 
-== Decrypting the /auth/finish Response ==
+## Decrypting the /auth/finish Response
 
 The SRP session key ("srpK") is used to derive two other keys: respHMACkey and respXORkey.
 
-[[File:PICL-IdPAuth-encrypt-authToken.png|Decrypting the authToken]]
+[[PICL-IdPAuth-encrypt-authToken.png]]
 
 The respXORkey is used to encrypt the authToken string, by simply XORing the two. This ciphertext is then protected by a MAC, using HMAC-SHA256, keyed by respHMACkey. The MAC is appended to the ciphertext, and the whole bundle is returned to the client.
 
 The client recomputes the MAC, compares it (throwing an error if it doesn't match), extracts the ciphertext, XORs it with the derived respXORkey, then returns the authToken value.
 
-= After Login: Using the authToken =
+# After Login: Using the authToken
 
 After the authToken is acquired, the client can create a session and fetch the encryption keys. The high-level flow looks like this:
 
-[[File:PICL-IdPAuth-session-start.png|Using the authToken]]
+[[PICL-IdPAuth-session-start.png]]
 
-= Creating a Session =
+# Creating a Session
 
 For login, the single-use authToken is spent on a call to /session/create .
 This allocates two new (random 32-byte) tokens: a long-lived "sessionToken", and a single-use "keyFetchToken". The /session/create call returns an encrypted bundle containing the two tokens.
 
-[[File:PICL-IdPAuth-encrypt-sessionToken.png|Decrypting the sessionToken and keyFetchToken]]
+[[PICL-IdPAuth-encrypt-sessionToken.png]]
 
 For calls which accept an authToken, the client uses authToken to derive three values:
 
@@ -198,27 +198,27 @@ When a HAWK request appears, it should look up the tokenID in this table, retrie
 
 The server can support multiple sessions per account (typically one per client device, plus perhaps others for account-management portals). There can also be multiple outstanding keyFetchTokens. The sessionToken lasts forever (until revoked by a password change or explicit revocation command), and can be used an unlimited number of times. The keyFetchToken expires after 60 seconds, and is single-use.
 
-= Obtaining keys kA and kB =
+# Obtaining keys kA and kB
 
 Clients which have exchanged an authToken for either a sessionToken or an accountResetToken will also receive a keyFetchToken. This single-use token allows the client to retrieve kA and wrap(kB), which enables the client to encrypt and decrypt browser data (bookmarks, open-tabs, etc) correctly. As above, the keyFetchToken is used to derive tokenID, reqHMACkey, respHMACkey, and respXORkey, which are used in a HAWK request to the "GET /account/keys" API.
 
 The server pulls kA and wrap(kB) from the account table, concatenates them, encrypts the pair by XORing it with the derived respXORkey, and attaches a MAC generated with respHMACkey.
 
-[[File:PICL-IdPAuth-keys-server.png|keyFetchToken: server encrypts keys]]
+[[PICL-IdPAuth-keys-server.png]]
 
 The client recomputes the MAC, compares it (throwing an error if it doesn't match), extracts the ciphertext, XORs it with the derived respXORkey, then splits it into the separate kA and wrap(kB) values.
 
-[[File:PICL-IdPAuth-keys-client.png|keyFetchToken: client decrypts keys]]
+[[PICL-IdPAuth-keys-client.png]]
 
 Finally, the server-provided wrap(kB) value is simply XORed with the password-derived unwrapBKey (both are 32-byte strings) to obtain kB. There is no MAC on wrap(kB).
 
-[[File:PICL-IdPAuth-key-unwrap.png|unwrapping kB]]
+[[PICL-IdPAuth-key-unwrap.png]]
 
 "kA" and "kB" enable the browser to encrypt/decrypt synchronized data records. They will be used to derive separate encryption and HMAC keys for each data collection (bookmarks, form-fill data, saved-password, open-tabs, etc). This will allow the user to share some data, but not everything, with a third party. The client may intentionally forget kA and kB (only retaining the derived keys) to reduce the power available to someone who steals their device.
 
 Note that /account/keys will not succeed until the account's email address has been verified. Also note that each keyFetchToken is single-use and short-lived. The token is consumed even if the request fails (e.g. the MAC does not match).
 
-= Signing Certificates =
+# Signing Certificates
 
 The sessionToken is used to derive two values:
 
@@ -226,7 +226,7 @@ The sessionToken is used to derive two values:
 * request HMAC key
 
 
-[[File:PICL-IdPAuth-use-session.png|Using the sessionToken, signing certificates]]
+[[PICL-IdPAuth-use-session.png]]
 
 The requestHMACkey is used in a HAWK request to provide integrity over many APIs, including /certificate/sign. requestHMACkey is used as credentials.key, while tokenID is used as credentials.id . HAWK includes the URL and the HTTP method ("POST") in the HMAC-protected data, and will optionally include the HTTP request body (payload) if requested.
 
@@ -240,15 +240,15 @@ The following keyserver APIs require a HAWK-protected request that uses the sess
 * POST /recovery_email/resend_code
 * POST /certificate/sign (requires "verified" account)
 
-= Resetting The Account =
+# Resetting The Account
 
 The account may be reset in two circumstances: when the user changes their password, and when the user forgets their password. In both cases, the client first obtains an "accountResetToken". This token is then used to change the SRP Verifier and either reset or replace the wrap(kB) value.
 
-== Changing the Password ==
+## Changing the Password
 
 When the user wishes to change their password (i.e. they still know the old password), they first use the /auth/start+/auth/finish SRP protocol safely obtain an "authToken". They they use the "/password/change/start" API to exchange the authToken for an accountResetToken and a keyFetchToken.
 
-[[File:PICL-IdPAuth-encrypt-passwordChange.png|Server encrypts passwordChange response]]
+[[PICL-IdPAuth-encrypt-passwordChange.png]]
 
 The accountResetToken will be used below to set the new password safely. The keyFetchToken should be used first, to obtain kB, so the subsequent account reset can replace wrap(kB) with a new value. This allows the password-changing client to retain their class-B data.
 
@@ -256,7 +256,7 @@ Requiring an authToken proves that the user has provided the correct account pas
 
 This API is only used when the user knows their old password: if they have forgotten the password, use the "/password/forgot" APIs below.
 
-== Handling a Forgotten Password ==
+## Handling a Forgotten Password
 
 When the user has forgotten their password, they can use one of their "recovery methods" to obtain an accountResetToken. For now, this means we send a random code to the email address associated with their account. The user must copy this code from the email into their client, whereupon the client will get an accountResetToken that can be delivered to the API below.
 
@@ -272,7 +272,7 @@ The recovery code is initially a random 8-digit decimal number. If an attacker t
 
 The exact thresholds are TBD, but a nominal goal is to keep the chances of any attack succeeding to below 1-in-a-million per year. To achieve this, we can tolerate 100 verify_code failures in a single year before we must increase the length of the code.
 
-== Using accountResetToken ==
+## Using accountResetToken
 
 An accountResetToken, obtained through either of the methods above, is used to invoke the /account/reset API. If the request is accepted, the server replaces the account password with a new one, updates the wrap(kB) value, cancels all active sessions and tokens (disconnecting all devices from the account), and sends a "your password has been changed" email to the user.
 
@@ -289,7 +289,7 @@ So the single-use resetToken is used to derive three values:
 * request XOR key
 
 
-[[File:PICL-IdPAuth-encrypt-resetAccount.png|Client encrypts resetAccount request]]
+[[PICL-IdPAuth-encrypt-resetAccount.png]]
 
 The request data will contain wrap(kB) and the new SRP verifier, concatenated together. Since we always pad the SRP verifier to the full (256-byte) group length, both pieces are fixed-length. We generate enough reqXORkey bytes to cover both values.
 
@@ -306,7 +306,7 @@ These values do not require confidentiality, so are not included in the encrypte
 
 After using /account/reset, clients should immediately perform the login protocol from above. If the old password was forgotten, this is necessary to fetch kA. In either case, a new sessionToken is required, since old sessions and tokens are revoked by /account/reset. Clients should retain the new srpPassword value during this process to avoid needing to run the lengthy key-stretching routine a second time.
 
-= Deleting The Account =
+# Deleting The Account
 
 When the user wishes to completely delete their account, the browser needs to perform two actions:
 
@@ -317,9 +317,9 @@ The user should be prompted for their password as confirmation (i.e. a browser i
 
 The device then obtains an authToken as described above, then spends it on a HAWK-protected request to the /account/destroy endpoint. This request contains no body and returns only a success code.
 
-[[File:PICL-IdPAuth-deleteAccount.png|Deleting the Account]]
+[[PICL-IdPAuth-deleteAccount.png]]
 
-= Crypto Notes =
+# Crypto Notes
 
 Strong entropy is needed in the following places:
 
@@ -354,7 +354,7 @@ We use scrypt without a per-user salt. This is safe because the "password" input
 HAWK provides one thing: integrity/authentication for the request contents (URL, method, and optionally the body). It does not provide confidentiality of the request, or integrity of the response, or confidentiality of the response. 
 For /certificate/sign, we do not need request confidentiality or response confidentiality, since the client's pubkey and the resulting certificate will both be exposed over a similar SSL connection to the storage server later. And it is sufficient to rely on the response integrity provided by SSL, since the client can verify the returned certificate for itself. For the other keyserver APIs protected by HAWK, these properties are either unnecessary, or are provided by additional mechanisms.
 
-= Proof-Of-Work =
+# Proof-Of-Work
 
 To protect the server's session table memory and CPU usage for the initial SRP calculation, the server might require clients to perform busy-work before calling getToken1(). The server can control how much work is required.
 
@@ -384,7 +384,7 @@ The nonce in the prefix string exists to make sure that two successive clients g
 
 TBD: Is this worth it? Should the PoW string go into an HTTP header? (I want it to be cheap to extract, and not clutter logs). Should the error response be a distinctive HTTP error code so our monitoring tools can easily count them? We can also use this feature to slow down online guessing attacks (i.e. trigger it either when getToken1 is called too much or when getToken2 produces too many errors). Since getToken1() includes an email address, we could also requires PoWs for some addresses (e.g. those we know to be under attack) but not others.
 
-= Glossary =
+# Glossary
 
 This defines some of the jargon we've developed for this protocol.
 
@@ -396,13 +396,13 @@ This defines some of the jargon we've developed for this protocol.
 * wrap(kB): an encrypted copy of kB. The keyserver stores wrap(kB) and never sees kB itself. The client (browser) uses a key derived from the user's password to decrypt wrap(kB), obtaining the real kB.
 * sessionToken: a long-lived per-device token which allows the device to obtained signed BrowserID certificates for the account's identity (GUID@picl-something.org). This token remains valid until the user revokes it (either by changing their password, or triggering some kind of "revoke a specific device" or "revoke all devices" function).
 
-= Test Vectors =
+# Test Vectors
 
 The following example uses a non-ASCII email address of "andré@example.org" (with an accented "e", UTF8 encoding is 616e6472c3a9406578616d706c652e6f7267) and a non-ascii password of "pässwörd" (with accents on "a" and "o", UTF8 encoding is 70c3a4737377c3b67264).
 
 These test vectors were produced by the python code in https://github.com/warner/picl-spec-crypto (revision aa441c6). The diagrams above may lag behind the latest version of that code.
 
-== stretch-KDF ==
+## stretch-KDF
 
 email:
 616e6472c3a94065
@@ -431,7 +431,7 @@ b31f916e9e38d60b
 76431d3f5304549c
 c75ae4bc20c7108c
 
-== main-KDF ==
+## main-KDF
 
 mainSalt (normally random):
 00f0000000000000
@@ -484,7 +484,7 @@ v (verifier as number) (base 10):
 67594925530663571631035463732161
 30193328802116982288883318596822
 
-== SRP Verifier ==
+## SRP Verifier
 
 k (base 10):
 259003859907
@@ -515,7 +515,7 @@ af1f3437bbdc0c3d 0b069a8ab2a959c9
 19f50af773452247 0502cab26a52a198
 f5b00a2798589165 07b0b4e9ef9524d6
 
-== SRP B ==
+## SRP B
 
 private b (normally random) (base 10):
 1198277
@@ -575,7 +575,7 @@ ce89888709e02627 0e474eef822436e6
 e57d50ddccb4384e 3612bbfd03a268a3
 6e4f7e01de651401 e108cc247db50392
 
-== SRP A ==
+## SRP A
 
 private a (normally random) (base 10):
 1193346
@@ -635,7 +635,7 @@ cd9d316842d5d3f8 ef7209a0bb4b54ad
 7374d73e79be2c39 75632de562c59647
 0bb27bad79c3e2fc ddf194e1666cb9fc
 
-== SRP key-agreement ==
+## SRP key-agreement
 
 u:
 b284aa1064e87751 50da6b5e2147b47c
@@ -671,7 +671,7 @@ ffc8e9c96a1cbadb
 4c3145978ff35c73
 e5bf8d30bbc7499a
 
-== /auth ==
+## /auth
 
 srpK:
 e68fd0112bfa31dc
@@ -725,7 +725,7 @@ ca3df863faeb217e
 b16ddc29d712b301
 12b446324ee806d6
 
-== authtoken ==
+## authtoken
 
 authToken:
 6061626364656667
@@ -751,7 +751,7 @@ requestKey:
 7bf1ddfd7ee54e97
 ec5c033257b4fca9
 
-== /session ==
+## /session
 
 requestKey:
 9d93978e662bfc6e
@@ -827,7 +827,7 @@ c4df09704028ebfc
 754dd50e7d8eebfa
 52ce3fd868c69852
 
-== /account/keys ==
+## /account/keys
 
 keyFetchToken:
 8081828384858687
@@ -939,7 +939,7 @@ kB:
 ef705b04349d9357
 c3e592cf4906e075
 
-== use session (certificate/sign, etc) ==
+## use session (certificate/sign, etc)
 
 sessionToken:
 a0a1a2a3a4a5a6a7
@@ -959,7 +959,7 @@ reqHMACkey:
 3e56ab0c094388bf
 65831f702d2febc0
 
-== /password/change ==
+## /password/change
 
 requestKey:
 9d93978e662bfc6e
@@ -1035,7 +1035,7 @@ d6c07ffea954848e
 0076b94f7deee71f
 a34db5c106d91980
 
-== /account/reset ==
+## /account/reset
 
 accountResetToken:
 c0c1c2c3c4c5c6c7
@@ -1195,7 +1195,7 @@ be135d82ded68f85 76ab61a2167d31dd
 1d3572fe0b4bdf66 f2b2657cb2ee56fc
 80f7a82708cafd82 1952e1f01761cb29
 
-== /account/destroy ==
+## /account/destroy
 
 authToken:
 6061626364656667
@@ -1218,38 +1218,47 @@ ce19ca915b715985
 = Keyserver Protocol Summary =
 
 * POST /account/create (email,srpV,srpSalt) -> ok (server sends verification email)
-** creates a user account
+
+  * creates a user account
 * GET /account/devices [sessionToken] () -> list of devices
 * GET /account/keys [keyFetchToken,needs-verf] () -> kA/wrap(kB)
-** single-use, only if email is verified, encrypted results
+
+  * single-use, only if email is verified, encrypted results
 * POST /account/reset [authed+encrypted by accountResetToken] (wrap(kB),srpV,srpSalt) -> ok
-** single-use, does not require email to be verified, revoke all tokens for account, send notification email to user
+
+  * single-use, does not require email to be verified, revoke all tokens for account, send notification email to user
 * POST /account/delete [authToken] () -> ok, account deleted
 * POST /auth/start (email) -> srpToken,SRP stuff
 * POST /auth/finish (srpToken,SRP stuff,deviceInfo) -> authToken
 * POST /session/create [authToken] () -> keyFetchToken, sessionToken
 * POST /session/destroy [sessionToken] () -> ok
-** for detaching a device, destroy all tokens
+
+  * for detaching a device, destroy all tokens
 * POST /recovery_email/status [sessionToken] () -> "verified" status of email
-**  use "Accept: text/event-stream" header for server-sent-events; server will send "update" event with the new content of the resource any time it changes.
+
+  *  use "Accept: text/event-stream" header for server-sent-events; server will send "update" event with the new content of the resource any time it changes.
 * POST /recovery_email/resend_code [sessionToken] () -> re-send verification email
 * POST /recovery_email/verify_code (code) -> set "verified" flag
-** this code will come from a clickable link and is an unauthenticated endpoint
-** this could maybe take the recovery method if that would be helpful
-** sets verified flag on recovery method
+
+  * this code will come from a clickable link and is an unauthenticated endpoint
+  * this could maybe take the recovery method if that would be helpful
+  * sets verified flag on recovery method
 * POST /certificate/sign [sessionToken,needs-verf] (pubkey) -> cert
-** only if recovery email is verified
+
+  * only if recovery email is verified
 * POST /password/change/start [authToken,needs-verf] () -> accountResetToken, keyFetchToken
 * POST /password/forgot/send_code () -> forgotPasswordToken
-** sends code to recovery method (email for now, maybe SMS later)
-** this is a short code, not a clickable link
+
+  * sends code to recovery method (email for now, maybe SMS later)
+  * this is a short code, not a clickable link
 * POST /password/forgot/resend_code (forgotPasswordToken) -> re-sends code
 * POST /password/forgot/verify_code (forgotPasswordToken, code) -> accountResetToken
-** sets verified flag on recovery method
+
+  * sets verified flag on recovery method
 * POST /get_random_bytes
 
 
-== Typical Client Flows ==
+## Typical Client Flows
 
 Create account
 
@@ -1258,8 +1267,9 @@ Create account
 * POST /auth/finish (srpToken,SRP stuff,deviceInfo) -> authToken
 * POST /session/create [authed with authToken]() -> keyFetchToken, sessionToken
 * GET /recovery_email/status [sessionToken] () -> "verified" status
-** (optional, only if user requests resend) POST /recovery_email/resend_code [sessionToken]() -> ok
-** POST /recovery_email/verify_code (code) -> ok
+
+  * (optional, only if user requests resend) POST /recovery_email/resend_code [sessionToken]() -> ok
+  * POST /recovery_email/verify_code (code) -> ok
 * GET /account/keys [keyFetchToken] () -> kA/wrap(kB)
 * POST /certificate/sign [sessionToken] (pubkey) -> cert
 
@@ -1270,7 +1280,8 @@ Attach to new device
 * POST /auth/finish (srpToken,SRP stuff,deviceInfo) -> authToken
 * POST /session/create [authToken] () -> keyFetchToken, sessionToken
 * GET /account/keys [keyFetchToken] () -> kA/wrap(kB)
-** (if unverified-error, do waitUntilEmailVerified, then try again)
+
+  * (if unverified-error, do waitUntilEmailVerified, then try again)
 * POST /certificate/sign [sessionToken] (pubkey) -> cert
 
 
