@@ -14,17 +14,29 @@ A slightly more complex protocol is used to obtain the sync encryption keys.
 
 The server remembers several secrets per client. The main one is the "verifier hash", which is used to test the client's knowledge of the account password. The other two secrets are `kA` and `wrap(kB)`: `kA` is the class-A sync key (for data which can be recovered through an email challenge link), and `wrap(kB)` is unwrapped by the client to get `kB` (for data which can only be recovered by knowledge of the password).
 
+## Client-Side Key Stretching
+
+"Key Stretching" is the practice of running a password through a computationally-expensive one-way function before using it for encryption or authentication. The goal is to make brute-force dictionary attacks more expensive, by raising the cost of testing each guess.
+
+To protect the user's class-B data against a TLS-breaking eavesdropper or active compromise of our keyserver (so the attacker gets to see `authPW` as it is sent to the server), we perform some key stretching on the client. This makes it more difficult to brute-force the original password from `authPW`. To further improve protection against static compromise (where the attacker sees the stored verify-hash and wrap(kB) in the server's database), we do additional stretching on the server.
+
+On the server, we use the memory-hard "scrypt" function (pronounced "ess-crypt") for this purpose, as motivated by the attacker-cost studies in [Identity/CryptoIdeas/01-PBKDF-scrypt](https://wiki.mozilla.org/Identity/CryptoIdeas/01-PBKDF-scrypt).
+
+The goal is to ensure all values in the server's long-term storage will require at least the hard scrypt-based stretch to test each password guess. All values sent over the wire or temporarily held in server memory should require at least the weaker PBKDF stretch for each guess.
+
 # Creating The Account
 
 The first act performed by a user is to create the account. They enter email+password into their browser, which then does the following steps:
 
-* runs 1000 rounds of PBKDF2, using the email address as a salt, to produce "stretchedPW"
-* feed stretchedPW into HKDF to obtain "authPW"
+* runs 1000 rounds of PBKDF2, using the email address as a salt, to produce "quickStretchedPW"
+* feed quickStrechedPW into HKDF to obtain "authPW"
 * deliver (email, authPW) to the keyserver's "POST /account/create" API
 
 [[images/onepw-create.png]]
 
-The server, when creating a new account, creates both kA and wrap(kB) as randomly-generated 256-bit (32-byte) strings. It stores these, along with all the remaining values, indexed by email, in the account table where they can be retrieved later.
+The server creates a random 32-byte `authSalt`, and uses it to stretch `authPW` further, using scrypt (64k/8/1), to derive `bigStretchedPW` and `verifyHash`. It then stores `authSalt` and `verifyHash` in the database.
+
+In addition, the server creates both kA and wrap(kB) as randomly-generated 256-bit (32-byte) strings. It stores these, along with all the remaining values, indexed by email, in the account table where they can be retrieved later.
 
 ## Email Verification
 
@@ -32,17 +44,17 @@ To prevent fixation attacks, we require new accounts to verify their configured 
 
 The server will send email with a URL that contains a long random "verification code" in the "fragment" hash. This URL points to a static page with some javascript that submits the code to the "POST /account/recovery_methods/verify_code" API. The URL can be clicked by any browser (it is not bound to anything), and when the API is hit, the account is marked as verified.
 
-After the client submits /account/create, it performs the "/session/auth" login sequence below to obtain a sessionToken. It then polls the "GET /account/recovery_methods" (which requires a sessionToken but not account verification) until the user clicks the email link and the API reports verification is complete. Then the client uses "GET /account/keys" and "POST /certificate/sign", described below, to obtain kA, kB, and a signed certificate to talk to the storage server.
+After the client submits /account/create, it performs the "/auth/password login sequence below to obtain a sessionToken. It then polls the "GET /account/recovery_methods" (which requires a sessionToken but not account verification) until the user clicks the email link and the API reports verification is complete. Then the client uses "GET /account/keys" and "POST /certificate/sign", described below, to obtain kA, kB, and a signed certificate to talk to the storage server.
 
 # Login: Obtaining the sessionToken
 
 To connect a browser to an existing account, we use the following login protocol to transform an email+password pair into a sessionToken. The sessionToken will be used in the next section to obtain signed certificates.
 
-This protocol starts by feeding the password and email address into 1000 rounds of PBKDF2 to obtain "stretchedPW", feeding stretchedPW into HKDF to get "authPW", then delivering email+authPW to the server's `/auth/password` endpoint.
+This protocol starts by feeding the password and email address into 1000 rounds of PBKDF2 to obtain "quickStrechedPW", feeding quickStrechedPW into HKDF to get "authPW", then delivering email+authPW to the server's `/auth/password` endpoint.
 
 [[images/onepw-auth.png]]
 
-The server uses the email address to look up the database row, extracts authSalt, performs 64k/8/1 scrypt stretching to obtain "bigStretchedPW", feed bigStretchedPW into HKDF to obtain "verifyHash", then compares verifyHash against the stored value. If they match, the client has proved knowledge of the password, and the server creates a new session. The server returns the sessionToken to the client, along with its account identifier (uid).
+The server uses the email address to look up the database row, extracts authSalt, performs the same stretching as during account creation to obtain "bigStretchedPW" and then "verifyHash", then compares verifyHash against the stored value. If they match, the client has proved knowledge of the password, and the server creates a new session. The server returns the newly-generated sessionToken to the client, along with its account identifier (uid).
 
 In the future, the `/auth/password` endpoint may also accept two-factor authentication data. If so, it is likely to return a "2FA-required" error to the first request, with information on what additional UI should be displayed to solicit the additional data.
 
@@ -79,7 +91,7 @@ For /certificate/sign, it is critical to enable payload verification by setting 
 
 If the client also wants kA/kB for Sync, it adds `?service=sync` to the endpoint URL during initial login (thus `/auth/password?service=sync`). When the server sees this, in addition to creating a sessionToken, it also creates a `keyFetchToken` and extracts a second value from its HKDF call named `stretchWrap`. It then returns sessionToken, keyFetchToken, and stretchWrap to the client.
 
-The client will use keyFetchToken below to obtain kA and wrap(kB). It will then combine another derivative of stretchedPW with stretchWrap to derive `unwrapBKey`, from which is can obtain the unwrapped kB.
+The client will use keyFetchToken below to obtain kA and wrap(kB). It will then combine another derivative of quickStrechedPW with stretchWrap to derive `unwrapBKey`, from which is can obtain the unwrapped kB.
 
 [[images/onepw-keys.png]]
 
@@ -272,14 +284,6 @@ When the server receives a valid /session/create request, it allocates sessionTo
 
 The client recomputes the MAC, compares it (throwing an error if it doesn't match), extracts the ciphertext, XORs it with the derived respXORkey, then splits it into the separate keyFetchToken and sessionToken values.
 
-
-## Client-Side Key Stretching
-
-"Key Stretching" is the practice of running a password through a computationally-expensive one-way function before using it for encryption or authentication. The goal is to make brute-force dictionary attacks more expensive, by raising the cost of testing each guess.
-
-To protect the user's class-B data against active compromise of our keyserver (in which the attacker gets to see `authPW` as it is sent to the server), we perform some key stretching on the client. To further improve protection against static compromise (where the attacker sees the stored verify-hash and wrap(kB) in the server's database), we do additional stretching on the server.
-
-On the server, we use the memory-hard "scrypt" function (pronounced "ess-crypt") for this purpose, as motivated by the attacker-cost studies in [Identity/CryptoIdeas/01-PBKDF-scrypt](https://wiki.mozilla.org/Identity/CryptoIdeas/01-PBKDF-scrypt).
 
 After "stretchedPW" is derived, a second HKDF call is used to derive "srpPW" and "unwrapBKey" which will be used later.
 
