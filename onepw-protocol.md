@@ -22,6 +22,8 @@ The first act performed by a user is to create the account. They enter email+pas
 * feed stretchedPW into HKDF to obtain "authPW"
 * deliver (email, authPW) to the keyserver's "POST /account/create" API
 
+[[images/onepw-create.png]]
+
 The server, when creating a new account, creates both kA and wrap(kB) as randomly-generated 256-bit (32-byte) strings. It stores these, along with all the remaining values, indexed by email, in the account table where they can be retrieved later.
 
 ## Email Verification
@@ -38,7 +40,7 @@ To connect a browser to an existing account, we use the following login protocol
 
 This protocol starts by feeding the password and email address into 1000 rounds of PBKDF2 to obtain "stretchedPW", feeding stretchedPW into HKDF to get "authPW", then delivering email+authPW to the server's `/auth/password` endpoint.
 
-[[images/justauth-overview-auth.png]]
+[[images/onepw-auth.png]]
 
 The server uses the email address to look up the database row, extracts authSalt, performs 64k/8/1 scrypt stretching to obtain "bigStretchedPW", feed bigStretchedPW into HKDF to obtain "verifyHash", then compares verifyHash against the stored value. If they match, the client has proved knowledge of the password, and the server creates a new session. The server returns the sessionToken to the client, along with its account identifier (uid).
 
@@ -79,7 +81,7 @@ If the client also wants kA/kB for Sync, it adds `?service=sync` to the endpoint
 
 The client will use keyFetchToken below to obtain kA and wrap(kB). It will then combine another derivative of stretchedPW with stretchWrap to derive `unwrapBKey`, from which is can obtain the unwrapped kB.
 
-[[images/justauth-overview-keys-weak.png]]
+[[images/onepw-keys.png]]
 
 The keyFetchToken is used to derive tokenID and reqHMACkey, which are used in a HAWK request to the "GET /account/keys" API. It is also used to derive keyRequestKey, from which respHMACkey and respXORkey are derived.
 
