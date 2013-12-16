@@ -42,7 +42,7 @@ To connect a browser to an existing account, we use the following login protocol
 
 This protocol starts by using key-stretching to transform the email+password into a "stretchedPW", then feeds this into an SRP protocol to get the authToken.
 
-[[images/PICL-IdPAuth-auth-start.png]]
+[[images/IdPAuth-auth-start.png]]
 
 This authToken can be used (once) to do one of the following:
 
@@ -64,7 +64,7 @@ To mitigate DoS abuse, /auth/start may also require a proof-of-work string, desc
 
 To protect the user's class-B data against compromises of our keyserver, we perform this key stretching on the client, rather than on the server. We use the memory-hard "scrypt" function (pronounced "ess-crypt") for this purpose, as motivated by the attacker-cost studies in [Identity/CryptoIdeas/01-PBKDF-scrypt](https://wiki.mozilla.org/Identity/CryptoIdeas/01-PBKDF-scrypt). Slower (low-RAM) devices can still participate by outsourcing the scrypt step to an "scrypt helper". To provide at least minimal protection against a compromise of this helper, we sandwich the scrypt step between two PBKDF2 steps. The complete protocol looks like this:
 
-[[PICL-IdPAuth-stretch-KDF.png]]
+[[images/IdPAuth-stretch-KDF.png]]
 
 Our initial parameter choices for this stretching are to use 20000 iterations of PBKDF2 on each side (40k in all), and to run scrypt with N/r/p set to 64k/8/1. This requires roughly 60MB of RAM for about 1.3 seconds on a 1.8GHz Intel Atom linux box (it will run faster, but use the same memory, on more modern CPUs). We are still studying performance on various platforms to decide what parameters to use in V1: lowering them speeds up the login process, but reduces security (by reducing the cost of an dictionary attack).
 
@@ -72,7 +72,7 @@ Since the stretching is expected to take a second or two, the client can optimis
 
 After "stretchedPW" is derived, a second HKDF call is used to derive "srpPW" and "unwrapBKey" which will be used later.
 
-[[PICL-IdPAuth-main-KDF.png]]
+[[images/IdPAuth-main-KDF.png]]
 
 ## SRP Protocol Details
 
@@ -93,7 +93,7 @@ When the client first creates the account, it must combine the account email add
 
 If the server is compromised and an attacker learns the srpVerifier for a given account, they cannot use this to directly log in (the verifier is not "password-equivalent"), but it does allow them to perform an offline brute-force attack against the user's password. In this respect, it is similar to a traditional hashed password. We make these attacks somewhat more expensive by performing the client-side stretching described above, instead of using the raw user password in the SRP calculation.
 
-[[PICL-IdPAuth-SRP-Verifier.png]]
+[[images/IdPAuth-SRP-Verifier.png]]
 
 Test vectors are provided at the end of this page. The protocol requires that several values ("a", "b", "srpSalt") are chosen randomly, but for illustrative purposes, the test vectors use carefully-crafted non-random values. For the user's sake, please ensure implementations use proper random values instead of simply copying the test vectors.
 
@@ -103,7 +103,7 @@ The client sends srpSalt and srpVerifier to the server when it creates the accou
 
 When the user connects a new device to their account, they use the /auth/start API to start the SRP protocol. This sends the account email address to the server. The server looks up the stored srpVerifier for this account, creates a random 'b' integer, performs some math to compute the "B" number, then converts B into a string known as "srpB". "srpB" is returned to the client, along with srpSalt and the key-stretching parameters. "b" and "srpB" are retained for the subsequent /auth/finish call. '''Note that it is critical that the "b" integer remain secret on the server.''' The server also allocates a random loginSRPToken to connect the two calls.
 
-[[PICL-IdPAuth-SRP-Server.png]]
+[[images/IdPAuth-SRP-Server.png]]
 
 Later, /auth/start will be called with the client's srpA string and its M1 key-confirmation string. srpA is combined with srpB to calculate the "u" integer. srpA is also turned into an integer and used to compute the shared-secret "S" integer. S is then used to compute the shared key "srpK", which is the output of the SRP process.
 
@@ -111,7 +111,7 @@ Later, /auth/start will be called with the client's srpA string and its M1 key-c
 
 While the client is waiting for the response to /auth/start, it begins its key-stretching calculations. Everything else must wait until the response to /auth/start arrives, which includes the key-stretching parameters (which are retroactively confirmed), srpSalt, and the server's generated srpB value.
 
-[[PICL-IdPAuth-SRP-Client.png]]
+[[images/IdPAuth-SRP-Client.png]]
 
 Once the client knows srpSalt, it computes the same "x" integer as it did in the middle of the srpVerifier calculation. It also converts srpB into an integer named "B". Then it creates a random "a" integer, uses it to compute the string "srpA", then combines srpA with the server's srpB to compute the "u" integer. It then combines the static "k", the password-derived "x", the combined "u", and the server's "B", together with some magic math, to derive the "S" integer. If everything went well, the client will compute the same "S" value as the server did. If not (the password was wrong, or the client is talking to a fake server that doesn't really know srpVerifier), then the two "S" values will not match.
 
@@ -152,7 +152,7 @@ All tokens have an associated tokenID, described below. The server needs to main
 
 The SRP session key ("srpK") is used to derive two other keys: respHMACkey and respXORkey.
 
-[[PICL-IdPAuth-encrypt-authToken.png]]
+[[images/IdPAuth-encrypt-authToken.png]]
 
 The respXORkey is used to encrypt the authToken string, by simply XORing the two. This ciphertext is then protected by a MAC, using HMAC-SHA256, keyed by respHMACkey. The MAC is appended to the ciphertext, and the whole bundle is returned to the client.
 
@@ -162,14 +162,14 @@ The client recomputes the MAC, compares it (throwing an error if it doesn't matc
 
 After the authToken is acquired, the client can create a session and fetch the encryption keys. The high-level flow looks like this:
 
-[[PICL-IdPAuth-session-start.png]]
+[[images/IdPAuth-session-start.png]]
 
 # Creating a Session
 
 For login, the single-use authToken is spent on a call to /session/create .
 This allocates two new (random 32-byte) tokens: a long-lived "sessionToken", and a single-use "keyFetchToken". The /session/create call returns an encrypted bundle containing the two tokens.
 
-[[PICL-IdPAuth-encrypt-sessionToken.png]]
+[[images/IdPAuth-encrypt-sessionToken.png]]
 
 For calls which accept an authToken, the client uses authToken to derive three values:
 
@@ -204,15 +204,15 @@ Clients which have exchanged an authToken for either a sessionToken or an accoun
 
 The server pulls kA and wrap(kB) from the account table, concatenates them, encrypts the pair by XORing it with the derived respXORkey, and attaches a MAC generated with respHMACkey.
 
-[[PICL-IdPAuth-keys-server.png]]
+[[images/IdPAuth-keys-server.png]]
 
 The client recomputes the MAC, compares it (throwing an error if it doesn't match), extracts the ciphertext, XORs it with the derived respXORkey, then splits it into the separate kA and wrap(kB) values.
 
-[[PICL-IdPAuth-keys-client.png]]
+[[images/IdPAuth-keys-client.png]]
 
 Finally, the server-provided wrap(kB) value is simply XORed with the password-derived unwrapBKey (both are 32-byte strings) to obtain kB. There is no MAC on wrap(kB).
 
-[[PICL-IdPAuth-key-unwrap.png]]
+[[images/IdPAuth-key-unwrap.png]]
 
 "kA" and "kB" enable the browser to encrypt/decrypt synchronized data records. They will be used to derive separate encryption and HMAC keys for each data collection (bookmarks, form-fill data, saved-password, open-tabs, etc). This will allow the user to share some data, but not everything, with a third party. The client may intentionally forget kA and kB (only retaining the derived keys) to reduce the power available to someone who steals their device.
 
@@ -226,7 +226,7 @@ The sessionToken is used to derive two values:
 * request HMAC key
 
 
-[[PICL-IdPAuth-use-session.png]]
+[[images/IdPAuth-use-session.png]]
 
 The requestHMACkey is used in a HAWK request to provide integrity over many APIs, including /certificate/sign. requestHMACkey is used as credentials.key, while tokenID is used as credentials.id . HAWK includes the URL and the HTTP method ("POST") in the HMAC-protected data, and will optionally include the HTTP request body (payload) if requested.
 
@@ -248,7 +248,7 @@ The account may be reset in two circumstances: when the user changes their passw
 
 When the user wishes to change their password (i.e. they still know the old password), they first use the /auth/start+/auth/finish SRP protocol safely obtain an "authToken". They they use the "/password/change/start" API to exchange the authToken for an accountResetToken and a keyFetchToken.
 
-[[PICL-IdPAuth-encrypt-passwordChange.png]]
+[[images/IdPAuth-encrypt-passwordChange.png]]
 
 The accountResetToken will be used below to set the new password safely. The keyFetchToken should be used first, to obtain kB, so the subsequent account reset can replace wrap(kB) with a new value. This allows the password-changing client to retain their class-B data.
 
@@ -289,7 +289,7 @@ So the single-use resetToken is used to derive three values:
 * request XOR key
 
 
-[[PICL-IdPAuth-encrypt-resetAccount.png]]
+[[images/IdPAuth-encrypt-resetAccount.png]]
 
 The request data will contain wrap(kB) and the new SRP verifier, concatenated together. Since we always pad the SRP verifier to the full (256-byte) group length, both pieces are fixed-length. We generate enough reqXORkey bytes to cover both values.
 
@@ -317,7 +317,7 @@ The user should be prompted for their password as confirmation (i.e. a browser i
 
 The device then obtains an authToken as described above, then spends it on a HAWK-protected request to the /account/destroy endpoint. This request contains no body and returns only a success code.
 
-[[PICL-IdPAuth-deleteAccount.png]]
+[[images/IdPAuth-deleteAccount.png]]
 
 # Crypto Notes
 
