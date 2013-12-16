@@ -8,7 +8,9 @@ Note that all messages are delivered over an HTTPS connection. The client browse
 
 # Overview
 
-Clients have an email address and a password. The password is never sent directly to the fxa-auth-server.
+Clients have an email address and a password (which is never sent directly to the fxa-auth-server). A fairly simple protocol is used to prove knowledge of the password, which gives the client a session token that they can use later.
+
+A slightly more complex protocol is used to obtain the sync encryption keys.
 
 The server remembers several secrets per client. The main one is the "verifier hash", which is used to test the client's knowledge of the account password. The other two secrets are `kA` and `wrap(kB)`: `kA` is the class-A sync key (for data which can be recovered through an email challenge link), and `wrap(kB)` is unwrapped by the client to get `kB` (for data which can only be recovered by knowledge of the password).
 
@@ -40,47 +42,6 @@ This protocol starts by feeding the password and email address into 1000 rounds 
 
 The server uses the email address to look up the database row, extracts authSalt, performs 64k/8/1 scrypt stretching to obtain "bigStretchedPW", feed bigStretchedPW into HKDF to obtain "verifyHash", then compares verifyHash against the stored value. If they match, the client has proved knowledge of the password, and the server creates a new session. The server returns the sessionToken to the client, along with its account identifier (uid).
 
-## fetching sync keys
-
-If the client also wants kA/kB for Sync, it adds `?service=sync` to the endpoint URL (thus `/auth/password?service=sync`). When the server sees this, in addition to creating a sessionToken, it also creates a `keyFetchToken` and extracts a second value from its HKDF call named `stretchWrap`. It then returns sessionToken, keyFetchToken, and stretchWrap to the client.
-
-The client will use keyFetchToken below to obtain kA and wrap(kB). It will then combine another derivative of stretchedPW with stretchWrap to derive `unwrapBKey`, from which is can obtain the unwrapped kB.
-
-## changing the password
-
-To change the password, the client uses an alternate endpoint named `/auth/change_password`. This accepts the same email+authPW that `/auth/password` takes, and returns two values: `stretchWrap` and an accountResetToken. The accountResetToken can then be used below to reset the account's password and wrapped kB.
-
-## deleting the account
-
-To delete the account entirely, email+authPW are delivered to the `/account/delete` endpoint.
-
-To mitigate DoS abuse, /auth/start may also require a proof-of-work string, described below.
-
-## Client-Side Key Stretching
-
-"Key Stretching" is the practice of running a password through a computationally-expensive one-way function before using it for encryption or authentication. The goal is to make brute-force dictionary attacks more expensive, by raising the cost of testing each guess.
-
-To protect the user's class-B data against active compromise of our keyserver (in which the attacker gets to see `authPW` as it is sent to the server), we perform some key stretching on the client. To further improve protection against static compromise (where the attacker sees the stored verify-hash and wrap(kB) in the server's database), we do additional stretching on the server.
-
-On the server, we use the memory-hard "scrypt" function (pronounced "ess-crypt") for this purpose, as motivated by the attacker-cost studies in [Identity/CryptoIdeas/01-PBKDF-scrypt](https://wiki.mozilla.org/Identity/CryptoIdeas/01-PBKDF-scrypt).
-
-After "stretchedPW" is derived, a second HKDF call is used to derive "srpPW" and "unwrapBKey" which will be used later.
-
-[[images/IdPAuth-main-KDF.png]]
-
-All tokens have an associated tokenID, described below. The server needs to maintain a table that maps the tokenID to the token itself, so it can derive other values from the token later. The tokens are also associated with a specific account, so later API requests do not specify an email address or account ID.
-
-# After Login: Using the keyFetchToken
-
-During login the server allocates and returns a new (random 32-byte) token: the long-lived sessionToken.
-
-If the client asks for sync keys, it allocates and returns another token named keyFetchToken. This is a single-use token, which expires.. eventually?
-
-If the client asks to change the password, it allocates and returns a new accountResetToken. This is a single-use token which expires quickly, perhaps within 10 minutes.
-
-After the authToken is acquired, the client can create a session and fetch the encryption keys. The high-level flow looks like this:
-
-[[images/IdPAuth-session-start.png]]
 
 # Creating a Session
 
@@ -104,6 +65,47 @@ When the server receives a valid /session/create request, it allocates sessionTo
 The client recomputes the MAC, compares it (throwing an error if it doesn't match), extracts the ciphertext, XORs it with the derived respXORkey, then splits it into the separate keyFetchToken and sessionToken values.
 
 The server can support multiple sessions per account (typically one per client device, plus perhaps others for account-management portals). There can also be multiple outstanding keyFetchTokens. The sessionToken lasts forever (until revoked by a password change or explicit revocation command), and can be used an unlimited number of times. The keyFetchToken expires after 60 seconds, and is single-use.
+
+# Signing Certificates
+
+The sessionToken is used to derive two values:
+
+* tokenID
+* request HMAC key
+
+
+[[images/IdPAuth-use-session.png]]
+
+The requestHMACkey is used in a HAWK request to provide integrity over many APIs, including /certificate/sign. requestHMACkey is used as credentials.key, while tokenID is used as credentials.id . HAWK includes the URL and the HTTP method ("POST") in the HMAC-protected data, and will optionally include the HTTP request body (payload) if requested.
+
+For /certificate/sign, it is critical to enable payload verification by setting options.payload=true (on both client and server). Otherwise a man-in-the-middle could submit their own public key, get it signed, and then delete the user's data on the storage servers.
+
+The following keyserver APIs require a HAWK-protected request that uses the sessionToken. In addition, some require that the account be in the "verified" state:
+
+* GET /account/devices
+* POST /session/destroy
+* GET /recovery_email/status
+* POST /recovery_email/resend_code
+* POST /certificate/sign (requires "verified" account)
+
+# Fetching Sync Keys
+
+If the client also wants kA/kB for Sync, it adds `?service=sync` to the endpoint URL (thus `/auth/password?service=sync`). When the server sees this, in addition to creating a sessionToken, it also creates a `keyFetchToken` and extracts a second value from its HKDF call named `stretchWrap`. It then returns sessionToken, keyFetchToken, and stretchWrap to the client.
+
+The client will use keyFetchToken below to obtain kA and wrap(kB). It will then combine another derivative of stretchedPW with stretchWrap to derive `unwrapBKey`, from which is can obtain the unwrapped kB.
+
+
+# After Login: Using the keyFetchToken
+
+During login the server allocates and returns a new (random 32-byte) token: the long-lived sessionToken.
+
+If the client asks for sync keys, it allocates and returns another token named keyFetchToken. This is a single-use token, which expires.. eventually?
+
+If the client asks to change the password, it allocates and returns a new accountResetToken. This is a single-use token which expires quickly, perhaps within 10 minutes.
+
+After the authToken is acquired, the client can create a session and fetch the encryption keys. The high-level flow looks like this:
+
+[[images/IdPAuth-session-start.png]]
 
 # Obtaining keys kA and kB
 
@@ -129,31 +131,14 @@ Note that /account/keys will not succeed until the account's email address has b
 
 Crypto note: while the two returned keys are encrypted keyFetchToken, the keyFetchToken itself is sent over the (TLS-protected) wire without additional protection. This superfluous encryption will be useful in a future protocol, in which SRP is used to protect the delivery of keyFetchToken. We retain this encryption step to minimize the changes to our existing (SRP-based) code.
 
-# Signing Certificates
-
-The sessionToken is used to derive two values:
-
-* tokenID
-* request HMAC key
-
-
-[[images/IdPAuth-use-session.png]]
-
-The requestHMACkey is used in a HAWK request to provide integrity over many APIs, including /certificate/sign. requestHMACkey is used as credentials.key, while tokenID is used as credentials.id . HAWK includes the URL and the HTTP method ("POST") in the HMAC-protected data, and will optionally include the HTTP request body (payload) if requested.
-
-For /certificate/sign, it is critical to enable payload verification by setting options.payload=true (on both client and server). Otherwise a man-in-the-middle could submit their own public key, get it signed, and then delete the user's data on the storage servers.
-
-The following keyserver APIs require a HAWK-protected request that uses the sessionToken. In addition, some require that the account be in the "verified" state:
-
-* GET /account/devices
-* POST /session/destroy
-* GET /recovery_email/status
-* POST /recovery_email/resend_code
-* POST /certificate/sign (requires "verified" account)
 
 # Resetting The Account
 
 The account may be reset in two circumstances: when the user changes their password, or when the user forgets their password. In both cases, the client first obtains an "accountResetToken". This token is then used to change the verifierHash and either reset or replace the wrap(kB) value.
+
+## changing the password
+
+To change the password, the client uses an alternate endpoint named `/auth/change_password`. This accepts the same email+authPW that `/auth/password` takes, and returns two values: `stretchWrap` and an accountResetToken. The accountResetToken can then be used below to reset the account's password and wrapped kB.
 
 ## Changing the Password
 
@@ -220,6 +205,26 @@ The user should be prompted for their password as confirmation (i.e. a browser i
 The device submits `authPW` to the `/account/destroy` endpoint. This request contains no body and returns only a success code.
 
 [[images/IdPAuth-deleteAccount.png]]
+
+## deleting the account
+
+To delete the account entirely, email+authPW are delivered to the `/account/delete` endpoint.
+
+To mitigate DoS abuse, /auth/start may also require a proof-of-work string, described below.
+
+## Client-Side Key Stretching
+
+"Key Stretching" is the practice of running a password through a computationally-expensive one-way function before using it for encryption or authentication. The goal is to make brute-force dictionary attacks more expensive, by raising the cost of testing each guess.
+
+To protect the user's class-B data against active compromise of our keyserver (in which the attacker gets to see `authPW` as it is sent to the server), we perform some key stretching on the client. To further improve protection against static compromise (where the attacker sees the stored verify-hash and wrap(kB) in the server's database), we do additional stretching on the server.
+
+On the server, we use the memory-hard "scrypt" function (pronounced "ess-crypt") for this purpose, as motivated by the attacker-cost studies in [Identity/CryptoIdeas/01-PBKDF-scrypt](https://wiki.mozilla.org/Identity/CryptoIdeas/01-PBKDF-scrypt).
+
+After "stretchedPW" is derived, a second HKDF call is used to derive "srpPW" and "unwrapBKey" which will be used later.
+
+[[images/IdPAuth-main-KDF.png]]
+
+All tokens have an associated tokenID, described below. The server needs to maintain a table that maps the tokenID to the token itself, so it can derive other values from the token later. The tokens are also associated with a specific account, so later API requests do not specify an email address or account ID.
 
 # Crypto Notes
 
