@@ -175,7 +175,7 @@ The user should be prompted for their password as confirmation (i.e. a browser i
 
 The device submits `authPW` to the `/account/destroy` endpoint. This request contains no body and returns only a success code.
 
-[[images/IdPAuth-deleteAccount.png]]
+[[images/IdPAuth-destroyAccount.png]]
 
 # Keyserver Protocol Summary
 
