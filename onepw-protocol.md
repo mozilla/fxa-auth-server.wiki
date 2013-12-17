@@ -29,7 +29,7 @@ The goal is to ensure all values in the server's long-term storage will require 
 The first act performed by a user is to create the account. They enter email+password into their browser, which then does the following steps:
 
 * runs 1000 rounds of PBKDF2, using the email address as a salt, to produce "quickStretchedPW"
-* feed quickStrechedPW into HKDF to obtain "authPW"
+* feed quickStretchedPW into HKDF to obtain "authPW"
 * deliver (email, authPW) to the keyserver's "POST /account/create" API
 
 [[images/onepw-create.png]]
@@ -50,7 +50,7 @@ After the client submits /account/create, it performs the "/auth/password login 
 
 To connect a browser to an existing account, we use the following login protocol to transform an email+password pair into a sessionToken. The sessionToken will be used in the next section to obtain signed certificates.
 
-This protocol starts by feeding the password and email address into 1000 rounds of PBKDF2 to obtain "quickStrechedPW", feeding quickStrechedPW into HKDF to get "authPW", then delivering email+authPW to the server's `/auth/password` endpoint.
+This protocol starts by feeding the password and email address into 1000 rounds of PBKDF2 to obtain "quickStretchedPW", feeding quickStretchedPW into HKDF to get "authPW", then delivering email+authPW to the server's `/auth/password` endpoint.
 
 [[images/onepw-auth.png]]
 
@@ -91,7 +91,7 @@ For /certificate/sign, it is critical to enable payload verification by setting 
 
 If the client also wants kA/kB for Sync, it adds `?service=sync` to the endpoint URL during initial login (thus `/auth/password?service=sync`). When the server sees this, in addition to creating a sessionToken, it also creates a `keyFetchToken` and extracts a second value from its HKDF call named `stretchWrap`. It then returns sessionToken, keyFetchToken, and stretchWrap to the client.
 
-The client will use keyFetchToken below to obtain kA and wrap(kB). It will then combine another derivative of quickStrechedPW with stretchWrap to derive `unwrapBKey`, from which is can obtain the unwrapped kB.
+The client will use keyFetchToken below to obtain kA and wrap(kB). It will then combine another derivative of quickStretchedPW with stretchWrap to derive `unwrapBKey`, from which is can obtain the unwrapped kB.
 
 [[images/onepw-keys.png]]
 
@@ -298,6 +298,22 @@ There is no MAC on wrap(kB). If the keyserver chooses to deliver a bogus wrap(kB
 HAWK provides one thing: integrity/authentication for the request contents (URL, method, and optionally the body). It does not provide confidentiality of the request, or integrity of the response, or confidentiality of the response. 
 For /certificate/sign, we do not need request confidentiality or response confidentiality, since the client's pubkey and the resulting certificate will both be exposed over a similar SSL connection to the storage server later. And it is sufficient to rely on the response integrity provided by SSL, since the client can verify the returned certificate for itself. For the other keyserver APIs protected by HAWK, these properties are either unnecessary, or are provided by additional mechanisms.
 
+# Analysis
+
+This protocol aims to have two main security properties:
+
+* an "active" attacker (one who can eavesdrop on TLS connections, or who compromises the running keyserver, and can thus observe messages sent to/from the clients) gets to do three things. 1: learn kA. 2: control the account (i.e. produce assertions). 3: perform an "easy" brute-force attack against the password (and thus kB), where "easy" means they must do 1000 rounds of PBKDF for each guessed password they want to test.
+* a "passive" attacker (who can read the server's stored database contents) gets to do two things: 1: learn kA. 2: perform a "hard" brute-force attack against the password, where "hard" means they must do 64k/8/1-scrypt for each password guess.
+
+This is weaker than the earlier SRP-based protocol, but still stronger than common industry practice, and significantly easier for clients to implement. In particular, clients do not need to perform scrypt-based stretching or SRP.
+
+# two-password extension
+
+In V2, we plan to add an optional second password with improved security. The general idea is to use the original SRP protocol, with the second password as input (not using the first password), to produce kB. The API to perform SRP will be gated by the sessionToken, as will use of the scrypt-helper, which could marginally improve our DoS story.
+
+If an account is configured for a second password, the `/auth/password?service=sync` request will return a field to that effect, instead of stretchWrap and keyFetchToken. Changing from one password to two, or vice versa, will involve extra API calls.
+
+Use of a second password will restore all the security properties of the original protocol: only the scrypt-helper gets the "easy" brute-force attack, and the only "hard" brute-force attacks are available to a malicious active server or a TLS-level eavesdropper on the create-account and forgot-password flows. kA is protected from all eavesdroppers.
 
 # Glossary
 
