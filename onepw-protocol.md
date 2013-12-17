@@ -177,29 +177,29 @@ The device submits `authPW` to the `/account/destroy` endpoint. This request con
 
 # Keyserver Protocol Summary
 
-* POST /account/create (email,srpV,srpSalt) -> ok (server sends verification email)
+* POST /account/create (email,authPW) -> ok (server sends verification email)
   * creates a user account
-* GET /account/devices [sessionToken] () -> list of devices
-* GET /account/keys [keyFetchToken,needs-verf] () -> kA/wrap(kB)
-  * single-use, only if email is verified, encrypted results
-* POST /account/reset [authed+encrypted by accountResetToken] (wrap(kB),srpV,srpSalt) -> ok
+* GET /account/devices {sessionToken} () -> list of devices
+* GET /account/keys {keyFetchToken,needs-verf} () -> kA/wrap(kB)
+  * single-use, only if email is verified
+* POST /account/reset {accountResetToken} (newAuthPW) -> ok
   * single-use, does not require email to be verified, revoke all tokens for account, send notification email to user
-* POST /account/delete [authToken] () -> ok, account deleted
-* POST /auth/start (email) -> srpToken,SRP stuff
-* POST /auth/finish (srpToken,SRP stuff,deviceInfo) -> authToken
-* POST /session/create [authToken] () -> keyFetchToken, sessionToken
-* POST /session/destroy [sessionToken] () -> ok
+* POST /account/delete (authPW) -> ok, account deleted
+* POST /auth/password (email, authPW) -> sessionToken
+* POST /auth/password?service=sync (authPW) -> sessionToken, stretchWrap, keyFetchToken
+* POST /session/destroy {sessionToken} () -> ok
   * for detaching a device, destroy all tokens
-* POST /recovery_email/status [sessionToken] () -> "verified" status of email
+* POST /recovery_email/status {sessionToken} () -> "verified" status of email
   *  use "Accept: text/event-stream" header for server-sent-events; server will send "update" event with the new content of the resource any time it changes.
-* POST /recovery_email/resend_code [sessionToken] () -> re-send verification email
+* POST /recovery_email/resend_code {sessionToken} () -> re-send verification email
 * POST /recovery_email/verify_code (code) -> set "verified" flag
   * this code will come from a clickable link and is an unauthenticated endpoint
   * this could maybe take the recovery method if that would be helpful
   * sets verified flag on recovery method
-* POST /certificate/sign [sessionToken,needs-verf] (pubkey) -> cert
+* POST /certificate/sign {sessionToken,needs-verf} (pubkey) -> cert
   * only if recovery email is verified
-* POST /password/change/start [authToken,needs-verf] () -> accountResetToken, keyFetchToken
+* POST /password/change/start {needs-verf} (email, authPW, newAuthPW) -> oldStretchWrap, newStretchWrap, keyFetchToken, passwordChangeToken
+* POST /password/change/finish {passwordChangeToken} (newWrapKB) -> ok
 * POST /password/forgot/send_code () -> forgotPasswordToken
   * sends code to recovery method (email for now, maybe SMS later)
   * this is a short code, not a clickable link
@@ -213,80 +213,71 @@ The device submits `authPW` to the `/account/destroy` endpoint. This request con
 
 Create account
 
-* POST /account/create (email,srpV,srpSalt) -> ok (server sends verification email)
-* POST /auth/start (email) -> srpToken,SRP stuff
-* POST /auth/finish (srpToken,SRP stuff,deviceInfo) -> authToken
-* POST /session/create [authed with authToken]() -> keyFetchToken, sessionToken
-* GET /recovery_email/status [sessionToken] () -> "verified" status
-  * (optional, only if user requests resend) POST /recovery_email/resend_code [sessionToken]() -> ok
+* POST /account/create (email,authPW) -> ok (server sends verification email)
+* POST /auth/password (email, authPW) -> sessionToken
+* GET /recovery_email/status {sessionToken} () -> "verified" status
+  * (optional, only if user requests resend)
+  * POST /recovery_email/resend_code {sessionToken}() -> ok
   * POST /recovery_email/verify_code (code) -> ok
-* GET /account/keys [keyFetchToken] () -> kA/wrap(kB)
-* POST /certificate/sign [sessionToken] (pubkey) -> cert
+* POST /certificate/sign {sessionToken} (pubkey) -> cert
 
 
 Attach to new device
 
-* POST /auth/start (email) -> srpToken,SRP stuff
-* POST /auth/finish (srpToken,SRP stuff,deviceInfo) -> authToken
-* POST /session/create [authToken] () -> keyFetchToken, sessionToken
-* GET /account/keys [keyFetchToken] () -> kA/wrap(kB)
-  * (if unverified-error, do waitUntilEmailVerified, then try again)
-* POST /certificate/sign [sessionToken] (pubkey) -> cert
+* POST /auth/password (email, authPW) -> sessionToken
+* POST /certificate/sign {sessionToken} (pubkey) -> cert
+
+
+Attach new device for Sync
+
+* POST /auth/password?service=sync (email, authPW) -> sessionToken, stretchWrap, keyFetchToken
+* GET /account/keys {keyFetchToken,needs-verf} () -> kA/wrap(kB)
+* POST /certificate/sign {sessionToken} (pubkey) -> cert
 
 
 Forgot password
 
 * POST /password/forgot/send_code (email) -> forgotPasswordToken
 * POST /password/forgot/verify_code (forgotPasswordToken, code) ->  accountResetToken
-* POST /account/reset [authed+encrypted by accountResetToken] (0000,srpV,srpSalt) -> ok
+* POST /account/reset {accountResetToken} (newAuthPW) -> ok
 * GOTO "Attach to new device"
 
 
 Change Password
 
-* POST /auth/start (email) -> srpToken,SRP stuff
-* POST /auth/finish (srpToken,SRP stuff,deviceInfo) -> authToken
-* POST /password/change/start [authToken] () -> accountResetToken, keyFetchToken
-* GET /account/keys [keyFetchToken] () -> kA/wrap(kB)
-* POST /account/reset [authed+encrypted by accountResetToken] (wrap(kB),srpV,srpSalt) -> ok
+* POST /password/change/start {needs-verf} (email, authPW, newAuthPW) -> oldStretchWrap, newStretchWrap, keyFetchToken, passwordChangeToken
+* GET /account/keys {keyFetchToken} () -> kA/wrap(kB)
+* POST /password/change/finish {passwordChangeToken} (newWrapKB) -> ok
 * GOTO "Attach to new device"
 
-# misc
+# HAWK Notes
 
+The following calls are HAWK-authenticated by some sort of token:
 
-For calls which accept an authToken, the client uses authToken to derive three values:
+* GET /account/devices
+* GET /account/keys
+* POST /account/reset
+* POST /session/destroy
+* POST /recovery_email/status
+* POST /recovery_email/resend_code
+* POST /certificate/sign
+* POST /password/change/finish
+
+These calls use HKDF to derive two values from the token:
 
 * tokenID
 * reqHMACkey
-* requestKey
 
+The client uses tokenID and reqHMACkey for a HAWK (https://github.com/hueniverse/hawk/) request to the API endpoint, using tokenID as "credentials.id" and reqHMACkey as "credentials.key". The server uses tokenID to look up the corresponding token, then derives reqHMACkey to validate the request.
 
-The client uses tokenID and reqHMACkey for a HAWK (https://github.com/hueniverse/hawk/) request to the "POST /session/create" API, using tokenID as "credentials.id" and reqHMACkey as "credentials.key". The server uses tokenID to look up the corresponding token, then derives reqHMACkey to validate the request.
-
-Each authToken-using call then derives additional API-specific values from requestKey. /session/create uses two derived values:
-
-* respHMACkey
-* respXORkey
-
-
-When the server receives a valid /session/create request, it allocates sessionToken and keyFetchToken, concatenates them, encrypts the pair by XORing it with the derived respXORkey, and attaches a MAC generated with respHMACkey. The encrypted MACed bundle is returned to the client.
-
-The client recomputes the MAC, compares it (throwing an error if it doesn't match), extracts the ciphertext, XORs it with the derived respXORkey, then splits it into the separate keyFetchToken and sessionToken values.
-
-
-After "stretchedPW" is derived, a second HKDF call is used to derive "srpPW" and "unwrapBKey" which will be used later.
-
-[[images/IdPAuth-main-KDF.png]]
-
-All tokens have an associated tokenID, described below. The server needs to maintain a table that maps the tokenID to the token itself, so it can derive other values from the token later. The tokens are also associated with a specific account, so later API requests do not specify an email address or account ID.
+All tokens have an associated tokenID. The server needs to maintain a table that maps the tokenID to the token itself, so it can derive other values from the token later. The tokens are also associated with a specific account, so later API requests do not specify an email address or account ID.
 
 # Crypto Notes
 
 Strong entropy is needed in the following places:
 
-* (server) initial creation of kA and wrap(kB)
-* (server) creation of signToken and resetToken
-
+* (server) initial creation kA, wrap(kB), and authSalt
+* (server) creation of sessionToken, keyFetchToken, accountResetToken, passwordChangeToken, and forgotPasswordToken
 
 On the server, code should get entropy from /dev/urandom via a function that uses it, like "crypto.randomBytes()" in node.js or "os.urandom()" in python.
 
