@@ -116,27 +116,29 @@ Note that /account/keys will not succeed until the account's email address has b
 Crypto note: while the two returned keys are encrypted with (a derivative of) keyFetchToken, the keyFetchToken itself is sent over the (TLS-protected) wire without additional protection. This superfluous encryption will be useful in a future protocol, in which SRP is used to protect the delivery of keyFetchToken. We retain this encryption step to minimize the changes to our existing (SRP-based) code.
 
 
-# Resetting The Account
+# Changing the Password
 
-The account may be reset in two circumstances: when the user changes their password, or when the user forgets their password. In both cases, the client first obtains an "accountResetToken". This token is then used to change the verifierHash and either reset or replace the wrap(kB) value.
+The account may be reset in two circumstances: when the user changes their password, or when the user forgets their password.
 
-## Changing The Password
+To change the password, the client uses a two-phase API. They start with a message to the `/password/change/start` endpoint. This accepts the same email and old-authPW that `/auth/password` takes, plus the new authPW value (generated from the new password with the same stretching mechanism). The API creates a new random authSalt, then generates verifyHash and stretchWrap for both the old and new values. If the old verifyHash matches, the server allocates a `passwordChangeToken` and stores the new values in a database associated with it.
 
-To change the password, the client uses an alternate endpoint named `/auth/change_password`. This accepts the same email+authPW that `/auth/password` takes, and returns three values: `stretchWrap`, `keyFetchToken`, and a new `accountResetToken`. The accountResetToken can then be used below to reset the account's password and wrapped kB. This is a single-use token which expires quickly, perhaps within 10 minutes.
+Clients should then use the `keyFetchToken` to obtain and unwrap kB, then re-wrap it with the new stretchWrap value. This allows the password-changing client to retain their class-B data.
 
-Clients should then use the `keyFetchToken` to obtain kB, so the subsequent account reset can replace wrap(kB) with a new value. This allows the password-changing client to retain their class-B data.
+Finally, the client sends the new wrap(kB) to the `/password/change/finish` endpoint, which is HAWK-authenticated by the `passwordChangeToken`. If accepted, the server looks up the new verifyHash and authSalt from the password-change table, then commits them (along with the new wrap(kB)) to the account database.
 
-[[images/IdPAuth-encrypt-passwordChange.png]]
+[[images/onepw-change-password.png]]
 
-Using the `/auth/password` API proves that the user has provided the correct account password recently. When the account is reset, all active sessions and tokens will be cancelled (disconnecting all devices from the account). The client should immediately establish a new session as described above.
+The `passwordChangeToken` is single-use and expires quickly, within 10 minutes.
+
+When the account is reset, all active sessions and tokens will be cancelled (disconnecting all devices from the account). The client should immediately establish a new session as described above.
 
 This API is only used when the user knows their old password: if they have forgotten the password, use the "/password/forgot" APIs below.
 
-## Handling a Forgotten Password
-
+# Handling a Forgotten Password
+ 
 When the user has forgotten their password, they can use one of their "recovery methods" to obtain an accountResetToken. For now, this means we send a random code to the email address associated with their account. The user must copy this code from the email into their client, whereupon the client will get an accountResetToken that can be delivered to the API below.
 
-Note that, since the forgotten-password client never learns kB, any class-B data will be lost. This is necessary to protect class-B data from attackers who can read the users's email but do not know the account password (including those who compromise the IdP and the keyserver itself). When using /account/reset below, they will set wrap(kB) to a string of all zeros, which means the server should generate a new random wrap(kB) (just as it does during account creation).
+Note that, since the forgotten-password client never learns kB, any class-B data will be lost. This is necessary to protect class-B data from attackers who can read the users's email but do not know the account password (including those who compromise the IdP and the keyserver itself). When using /account/reset below, the server generates a new random wrap(kB) (just as it does during account creation).
 
 The /password/forgot/send_code API is used to ask the server to send a recovery code. This takes a recovery method, which for now is just an email address. This API is unauthenticated (after all, the user who has forgotten their password knows nothing but their email address). The server marks the corresponding account as "pending recovery", allocates a random forgotPasswordToken for the account, creates a recovery code, and sends the code (with instructions) via email. The API returns forgotPasswordToken to the client.
 
@@ -150,28 +152,17 @@ The exact thresholds are TBD, but a nominal goal is to keep the chances of any a
 
 ## Using accountResetToken
 
-An accountResetToken, obtained through either of the methods above, is used to invoke the /account/reset API. If the request is accepted, the server replaces the account password with a new one, updates the wrap(kB) value, cancels all active sessions and tokens (disconnecting all devices from the account), and sends a "your password has been changed" email to the user.
+The client puts their new password through the same stretching procedure as described in the new-account section above, resulting in a new authPW. The client then uses the accountResetToken to HAWK-authenticate a request to the `/account/reset` API, including the new authPW.
 
-If the client knew the old password, it can supply a new wrap(kB) value that will yield the same kB key as before, so no data will be lost. If the client did *not* know the old password, then it will supply a wrap(kB) of all-zeros, which tells the server to generate a new random wrap(kB) (just like during account creation), which means the class-B data will be lost.
+If the request is accepted, the server generates a new random authSalt, computes a new verifyHash, and stores verifyHash in the database. It also creates a new random wrap(kB) value, cancels all active sessions and tokens (disconnecting all devices from the account), and sends a "your password has been changed" email to the user (perhaps including the IP address of the client which used the API).
 
-The client puts their new password through the same stretching procedure as described in the new-account section above, resulting in a new authPW and unwrapBKey. If they knew the old kB, they XOR it with the new unwrapBKey to obtain a new wrap(kB).
+All class-B data will be lost. The `/account/reset` API is just like the `/account/create` API, except that it is HAWK-authenticated by an accountResetToken, and requires that the email already be in the database (as opposed to forbidding that).
 
-/account/reset needs request confidentiality, since the arguments include the newly wrapped kB value and the authPW, both of which enable a brute-force attack against the password. HAWK provides request integrity. The response is a single "ok" or "fail", conveyed by the HTTP headers, so we do not require response confidentiality, and can live without response integrity.
+[[images/onepw-reset.png]]
 
-So the single-use resetToken is used to derive three values:
+accountResetToken is used to derive `tokenID` and `requestHMACkey` as usual, then the request data is delivered in the body of a HAWK request that uses tokenID as credentials.id and requestHMACkey as credentials.key . Note: it is critical to include the request body in the HAWK integrity check (options.payload=true, on both client and server), otherwise a man-in-the-middle could substitute their own authPW, giving them control over the account.
 
-* tokenID
-* request HMAC key
-* request XOR key
-
-
-[[images/IdPAuth-encrypt-resetAccount.png]]
-
-The request data will contain the new authPW and the new wrap(kB), concatenated together. Both pieces are fixed-length. We generate enough reqXORkey bytes to cover both values.
-
-The request data is XORed with requestXORkey, then delivered in the body of a HAWK request that uses tokenID as credentials.id and requestHMACkey as credentials.key . Note: it is critical to include the request body in the HAWK integrity check (options.payload=true, on both client and server), otherwise a man-in-the-middle could substitute their own authPW, giving them control over the account (access to the user's class-A data, and a brute-force attack on their password).
-
-After using /account/reset, clients should immediately perform the login protocol from above. If the old password was forgotten, this is necessary to fetch kA. In either case, a new sessionToken is required, since old sessions and tokens are revoked by /account/reset. Clients can retain the new authPW value during this process to avoid needing to run the key-stretching routine a second time.
+After using /account/reset, clients should immediately perform the login protocol from above: a new sessionToken is required, since old sessions and tokens are revoked by /account/reset. Clients can retain the new authPW value during this process to avoid needing to run the key-stretching routine a second time.
 
 # Deleting The Account
 
