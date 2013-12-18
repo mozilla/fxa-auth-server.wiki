@@ -30,7 +30,7 @@ The first act performed by a user is to create the account. They enter email+pas
 
 * runs 1000 rounds of PBKDF2, using the email address as a salt, to produce "quickStretchedPW"
 * feed quickStretchedPW into HKDF to obtain "authPW"
-* deliver (email, authPW) to the keyserver's "POST /account/create" API
+* deliver (email, authPW) to the keyserver's `POST /account/create` API
 
 [[images/onepw-create.png]]
 
@@ -38,31 +38,29 @@ The server creates a random 32-byte `authSalt`, and uses it to stretch `authPW` 
 
 In addition, the server creates both kA and wrap(kB) as randomly-generated 256-bit (32-byte) strings. It stores these, along with all the remaining values, indexed by email, in the account table where they can be retrieved later.
 
-## Email Verification
+After using `/account/create`, clients immediately perform a login as described below.
 
-To prevent fixation attacks, we require new accounts to verify their configured recovery email address before letting them learn the generated keys or obtain a signed certificate. Nevertheless, we wish clients to forget the user's password while they wait for email verification to complete. To achieve this, clients can obtain a sessionToken before verification, but most APIs that require it will raise errors until verification is finished.
-
-The server will send email with a URL that contains a long random "verification code" in the "fragment" hash. This URL points to a static page with some javascript that submits the code to the "POST /account/recovery_methods/verify_code" API. The URL can be clicked by any browser (it is not bound to anything), and when the API is hit, the account is marked as verified.
-
-After the client submits /account/create, it performs the "/auth/password login sequence below to obtain a sessionToken. It then polls the "GET /account/recovery_methods" (which requires a sessionToken but not account verification) until the user clicks the email link and the API reports verification is complete. Then the client uses "GET /account/keys" and "POST /certificate/sign", described below, to obtain kA, kB, and a signed certificate to talk to the storage server.
+To prevent fixation attacks, we require new accounts to verify their configured recovery email address before letting them learn the generated keys or obtain a signed certificate. The server will send email with a URL that contains a long random "verification code" in the "fragment" hash. This URL points to a static page with some javascript that submits the code to the `POST /account/recovery_methods/verify_code` API. The URL can be clicked by any browser (it is not bound to anything), and when the API is hit, the account is marked as verified.
 
 # Login: Obtaining the sessionToken
 
 To connect a browser to an existing account, we use the following login protocol to transform an email+password pair into a sessionToken. The sessionToken will be used in the next section to obtain signed certificates.
 
-This protocol starts by feeding the password and email address into 1000 rounds of PBKDF2 to obtain "quickStretchedPW", feeding quickStretchedPW into HKDF to get "authPW", then delivering email+authPW to the server's `/auth/password` endpoint.
+This protocol starts by feeding the password and email address into 1000 rounds of PBKDF2 to obtain "quickStretchedPW", feeding quickStretchedPW into HKDF to get "authPW", then delivering email+authPW to the server's `/account/login` endpoint.
 
 [[images/onepw-auth.png]]
 
 The server uses the email address to look up the database row, extracts authSalt, performs the same stretching as during account creation to obtain "bigStretchedPW" and then "verifyHash", then compares verifyHash against the stored value. If they match, the client has proved knowledge of the password, and the server creates a new session. The server returns the newly-generated sessionToken to the client, along with its account identifier (uid).
 
-In the future, the `/auth/password` endpoint may also accept two-factor authentication data. If so, it is likely to return a "2FA-required" error to the first request, with information on what additional UI should be displayed to solicit the additional data. The response should also indicate an "account mode", with a known string for this first (one-password) mode. When we add the two-password mode (described below), any account which has been moved to the new mode will return a different string, and then older clients (who don't understand the new mode) should display an error to the user prompting them to use a newer version of the client.
+In the future, the `/account/login` endpoint may also accept two-factor authentication data. If so, it is likely to return a "2FA-required" error to the first request, with information on what additional UI should be displayed to solicit the additional data. The response should also indicate an "account mode", with a known string for this first (one-password) mode. When we add the two-password mode (described below), any account which has been moved to the new mode will return a different string, and then older clients (who don't understand the new mode) should display an error to the user prompting them to use a newer version of the client.
 
-The `/auth/password` call should also include information about the client device, such as a host name, profile name, model number, etc. This will be used to describe the session to the user later, when they enumerate their active sessions (for review and possible revocation).
+The `/account/login` call should also include information about the client device, such as a host name, profile name, model number, etc. This will be used to describe the session to the user later, when they enumerate their active sessions (for review and possible revocation).
+
+If the client wants to get encryption keys for Sync in addition to signed certificates, it should use `POST /account/login_and_get_keys`, which returns a keyFetchToken in addition to the usual sessionToken.
 
 ## Creating a Session
 
-Each successful `/auth/password` call results in a new session (with a unique+unguessable sessionToken). The server can support multiple sessions per account (typically one per client device, plus perhaps others for account-management portals). The sessionToken lasts forever (until revoked by a password change or explicit revocation command), and can be used an unlimited number of times.
+Each successful call to `/account/login` or `/account/login_and_get_keys` results in a new session (with a unique+unguessable sessionToken). The server can support multiple sessions per account (typically one per client device, plus perhaps others for account-management portals). The sessionToken lasts forever (until revoked by a password change or explicit revocation command), and can be used an unlimited number of times.
 
 Many keyserver APIs require a HAWK-protected request that uses the sessionToken. Some of them require that the account be in the "verified" state:
 
@@ -71,6 +69,14 @@ Many keyserver APIs require a HAWK-protected request that uses the sessionToken.
 * GET /recovery_email/status
 * POST /recovery_email/resend_code
 * POST /certificate/sign (requires "verified" account)
+
+## Email Verification
+
+As above, to prevent fixation attacks, new accounts must verify their email address before they can learn keys or obtain a certificate. Nevertheless, we wish clients to forget the user's password while they wait for email verification to complete. To achieve this, clients can obtain a sessionToken before verification, but most APIs that require it will raise errors until verification is finished.
+
+A successful `/account/login` response includes information about the verification status of the account. If necessary, the client can use `/recovery_email/status` endpoint (which requires a sessionToken but not account verification) until the user clicks the email link and the API reports verification is complete. Then the client can use `GET /account/keys` and `POST /certificate/sign`, described below.
+
+If the client merely wants certificates and doesn't care about encryption keys, it can use `POST /account/login` instead. This returns a sessionToken but not a keyFetchToken.
 
 # Signing Certificates
 
@@ -89,7 +95,7 @@ For /certificate/sign, it is critical to enable payload verification by setting 
 
 # Fetching Sync Keys
 
-If the client also wants kA/kB for Sync, it adds `?service=sync` to the endpoint URL during initial login (thus `/auth/password?service=sync`). When the server sees this, in addition to creating a sessionToken, it also creates a `keyFetchToken` and extracts a second value from its HKDF call named `stretchWrap`. It then returns sessionToken, keyFetchToken, and stretchWrap to the client.
+If the client also wants kA/kB for Sync, it uses `/account/login_and_get_keys` instead of `/account/login`. When the server sees this, in addition to creating a sessionToken, it also creates a `keyFetchToken` and extracts a second value from its HKDF call named `stretchWrap`. It then returns sessionToken, keyFetchToken, and stretchWrap to the client.
 
 The client will use keyFetchToken below to obtain kA and wrap(kB). It will then combine another derivative of quickStretchedPW with stretchWrap to derive `unwrapBKey`, from which is can obtain the unwrapped kB.
 
@@ -113,14 +119,16 @@ Finally, the server-provided wrap(kB) value is simply XORed with the password-de
 
 Note that /account/keys will not succeed until the account's email address has been verified. Also note that each keyFetchToken is single-use and short-lived. The token is consumed even if the request fails (e.g. the MAC does not match).
 
-Crypto note: while the two returned keys are encrypted with (a derivative of) keyFetchToken, the keyFetchToken itself is sent over the (TLS-protected) wire without additional protection. This superfluous encryption will be useful in a future protocol, in which SRP is used to protect the delivery of keyFetchToken. We retain this encryption step to minimize the changes to our existing (SRP-based) code.
+Crypto note: while the two returned keys are encrypted with (a derivative of) keyFetchToken, the keyFetchToken itself is sent over the (TLS-protected) wire without additional protection. This superfluous encryption will be more meaningful in a future protocol, in which SRP is used to protect the delivery of keyFetchToken. We retain this encryption step to minimize the changes to our existing (SRP-based) code.
+
+The `/account/keys` API exists (instead of merely returning the keys directly in `/account/login` and `password/change/start`) so that clients can forget the master password while they wait for the recovery email to be verified. If there were not a second key-fetch API, clients would need to poll with `/account/login` repeatedly until verification had finished, requiring both the original password and a new server-side keystretch operation each time.
 
 
 # Changing the Password
 
 The account may be reset in two circumstances: when the user changes their password, or when the user forgets their password.
 
-To change the password, the client uses a two-phase API. They start with a message to the `/password/change/start` endpoint. This accepts the same email and old-authPW that `/auth/password` takes, plus the new authPW value (generated from the new password with the same stretching mechanism). The API creates a new random authSalt, then generates verifyHash and stretchWrap for both the old and new values. If the old verifyHash matches, the server allocates a `passwordChangeToken` and stores the new values in a database associated with it.
+To change the password, the client uses a two-phase API. They start with a message to the `/password/change/start` endpoint. This accepts the same email and old-authPW that `/account/login` takes, plus the new authPW value (generated from the new password with the same stretching mechanism). The API creates a new random authSalt, then generates verifyHash and stretchWrap for both the old and new values. If the old verifyHash matches, the server allocates a `passwordChangeToken` and stores the new values in a database associated with it.
 
 Clients should then use the `keyFetchToken` to obtain and unwrap kB, then re-wrap it with the new stretchWrap value. This allows the password-changing client to retain their class-B data.
 
@@ -179,14 +187,14 @@ The device submits `authPW` to the `/account/destroy` endpoint. This request con
 
 * POST /account/create (email,authPW) -> ok (server sends verification email)
   * creates a user account
+* POST /account/login (email, authPW) -> sessionToken, emailVerified
+* POST /account/login_and_get_keys (authPW) -> sessionToken, stretchWrap, keyFetchToken, emailVerified
 * GET /account/devices {sessionToken} () -> list of devices
 * GET /account/keys {keyFetchToken,needs-verf} () -> kA/wrap(kB)
   * single-use, only if email is verified, encrypted results
 * POST /account/reset {accountResetToken} (newAuthPW) -> ok
   * single-use, does not require email to be verified, revoke all tokens for account, send notification email to user
 * POST /account/delete (authPW) -> ok, account deleted
-* POST /auth/password (email, authPW) -> sessionToken
-* POST /auth/password?service=sync (authPW) -> sessionToken, stretchWrap, keyFetchToken
 * POST /session/destroy {sessionToken} () -> ok
   * for detaching a device, destroy all tokens
 * POST /recovery_email/status {sessionToken} () -> "verified" status of email
@@ -214,23 +222,25 @@ The device submits `authPW` to the `/account/destroy` endpoint. This request con
 Create account
 
 * POST /account/create (email,authPW) -> ok (server sends verification email)
-* POST /auth/password (email, authPW) -> sessionToken
-* GET /recovery_email/status {sessionToken} () -> "verified" status
-  * (optional, only if user requests resend)
-  * POST /recovery_email/resend_code {sessionToken}() -> ok
+* POST /account/login (email, authPW) -> sessionToken, verifiedStatus (=false)
+* GET /recovery_email/status {sessionToken} () -> verifiedStatus
+  * optional (only if user requests resend):
+    * POST /recovery_email/resend_code {sessionToken}() -> ok
   * POST /recovery_email/verify_code (code) -> ok
 * POST /certificate/sign {sessionToken} (pubkey) -> cert
 
 
 Attach to new device
 
-* POST /auth/password (email, authPW) -> sessionToken
+* POST /account/login (email, authPW) -> sessionToken, verifiedStatus
+  * if not verified, poll until verified
 * POST /certificate/sign {sessionToken} (pubkey) -> cert
 
 
 Attach new device for Sync
 
-* POST /auth/password?service=sync (email, authPW) -> sessionToken, stretchWrap, keyFetchToken
+* POST /account/login_and_get_keys (email, authPW) -> sessionToken, stretchWrap, keyFetchToken, verifiedStatus
+  * if not verified, poll until verified
 * GET /account/keys {keyFetchToken,needs-verf} () -> kA/wrap(kB)
 * POST /certificate/sign {sessionToken} (pubkey) -> cert
 
@@ -313,7 +323,7 @@ As with the SRP-based protocol, if the client is implemented in web content, the
 
 In V2, we plan to add an optional second password with improved security. The general idea is to use the original SRP protocol, with the second password as input (not using the first password), to produce kB. The API to perform SRP will be gated by the sessionToken, as will use of the scrypt-helper, which could marginally improve our DoS story.
 
-If an account is configured for a second password, the `/auth/password?service=sync` request will return a field to that effect, instead of stretchWrap and keyFetchToken. Changing from one password to two, or vice versa, will involve extra API calls.
+If an account is configured for a second password, the `/account/login?service=sync` request will return a field to that effect, instead of stretchWrap and keyFetchToken. Changing from one password to two, or vice versa, will involve extra API calls.
 
 Use of a second password will restore all the security properties of the original protocol: only the scrypt-helper gets the "easy" brute-force attack, and the only "hard" brute-force attacks are available to a malicious active server or a TLS-level eavesdropper on the create-account and forgot-password flows. kA is protected from all eavesdroppers.
 
@@ -321,14 +331,14 @@ Use of a second password will restore all the security properties of the origina
 
 The following endpoints are added:
 
-* POST /auth/password
+* POST /account/login
 * POST /password/change/finish
 
 these are removed:
 
 * POST /auth/start
 * POST /auth/finish
-* POST /session/create (since sessionToken comes from /auth/password)
+* POST /session/create (since sessionToken comes from /account/login)
 
 and these endpoints are modified:
 
