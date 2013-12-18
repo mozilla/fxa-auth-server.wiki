@@ -323,29 +323,30 @@ As with the SRP-based protocol, if the client is implemented in web content, the
 
 In V2, we plan to add an optional second password with improved security. The general idea is to use the original SRP protocol, with the second password as input (not using the first password), to produce kB. The API to perform SRP will be gated by the sessionToken, as will use of the scrypt-helper, which could marginally improve our DoS story.
 
-If an account is configured for a second password, the `/account/login?service=sync` request will return a field to that effect, instead of stretchWrap and keyFetchToken. Changing from one password to two, or vice versa, will involve extra API calls.
+If an account is configured for a second password, the `/account/login_and_get_keys` request will return a field to that effect, instead of stretchWrap and keyFetchToken. Changing from one password to two, or vice versa, will involve extra API calls.
 
 Use of a second password will restore all the security properties of the original protocol: only the scrypt-helper gets the "easy" brute-force attack, and the only "hard" brute-force attacks are available to a malicious active server or a TLS-level eavesdropper on the create-account and forgot-password flows. kA is protected from all eavesdroppers.
 
 # delta from old SRP protocol
 
-The following endpoints are added:
+The following endpoints are modified:
 
-* POST /account/login
-* POST /password/change/finish
+* `POST /account/create` (gets authPW instead of srpV/srpSalt)
+* `POST /account/reset` (gets authPW instead of wrapKB/srpV/srpSalt, parameters are not encrypted)
+* `POST /account/delete` (gets authPW instead of HAWK-with-authtoken)
+* `POST /password/change/start` (gets old/new authPW, not authToken, returns passwordChangeToken instead of accountResetToken, returns old/new stretchWrap)
 
-these are removed:
+these endpoints are added:
 
-* POST /auth/start
-* POST /auth/finish
-* POST /session/create (since sessionToken comes from /account/login)
+* `POST /password/change/finish`
+* `POST /account/login`
+* `POST /account/login_and_get_keys`
 
-and these endpoints are modified:
+and these are removed:
 
-* POST /account/create (gets authPW instead of srpV/srpSalt)
-* POST /account/reset (gets authPW instead of wrapKB/srpV/srpSalt, parameters are not encrypted)
-* POST /account/delete (gets authPW instead of HAWK-with-authtoken)
-* POST /password/change/start (gets old/new authPW, not authToken, returns passwordChangeToken instead of accountResetToken, returns old/new stretchWrap)
+* `POST /auth/start`
+* `POST /auth/finish`
+* `POST /session/create` (since sessionToken comes from /account/login)
 
 # Test Vectors
 
