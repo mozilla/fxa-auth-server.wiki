@@ -148,11 +148,13 @@ When the user has forgotten their password, they can use one of their "recovery 
 
 Note that, since the forgotten-password client never learns kB, any class-B data will be lost. This is necessary to protect class-B data from attackers who can read the users's email but do not know the account password (including those who compromise the IdP and the keyserver itself). When using /account/reset below, the server generates a new random wrap(kB) (just as it does during account creation).
 
-The /password/forgot/send_code API is used to ask the server to send a recovery code. This takes a recovery method, which for now is just an email address. This API is unauthenticated (after all, the user who has forgotten their password knows nothing but their email address). The server marks the corresponding account as "pending recovery", allocates a random forgotPasswordToken for the account, creates a recovery code, and sends the code (with instructions) via email. The API returns forgotPasswordToken to the client.
+The /password/forgot/send_code API is used to ask the server to send a recovery code. This takes a recovery method, which for now is just an email address. This API is unauthenticated (after all, the user who has forgotten their password knows nothing but their email address). The server marks the corresponding account as "pending recovery", allocates a random passwordForgotToken for the account, creates a recovery code, and sends the code (with instructions) via email. The API returns passwordForgotToken to the client.
 
-The user must copy the recovery code into the same browser where they started the process. The client then submits the code to /password/forgot/verify_code along with the forgotPasswordToken they received. If they match, the server allocates a accountResetToken and returns it to the client. If they do not match, the server increments a counter (which is used to decide if an online guessing attack is happening).
+The user must copy the recovery code into the same browser where they started the process. The client then submits the code to /password/forgot/verify_code along with the passwordForgotToken they received. If they match, the server allocates a accountResetToken and returns it to the client. If they do not match, the server increments a counter (which is used to decide if an online guessing attack is happening).
 
-forgotPasswordToken can be used three times before it is exhausted. If the user guesses incorrectly this often, the client must call send_code again to get a new token and code. Each account has at most one token+code active at a time.
+[[images/onepw-forgot-password.png]]
+
+passwordForgotToken can be used three times before it is exhausted. If the user guesses incorrectly this often, the client must call send_code again to get a new token and code. Each account has at most one token+code active at a time.
 
 The recovery code is initially a random 8-digit decimal number. If an attacker tries to sign in as someone else, hits the "forgot my password" button, then submits a guess to /password/forgot/verify_code, they will have a 1-in-100-million chance of success. If the server detects too many wrong guesses, it should increase the length of new codes. Another defensive technique is to require that users click an email link before being given the code: the server is told when the link is clicked, so the code will not be enabled until the email has been read. It remains to be seen whether this will be sufficient.
 
@@ -208,11 +210,11 @@ The device submits `authPW` to the `/account/destroy` endpoint. This request con
   * only if recovery email is verified
 * POST /password/change/start {needs-verf} (email, authPW, newAuthPW) -> oldStretchWrap, newStretchWrap, keyFetchToken, passwordChangeToken
 * POST /password/change/finish {passwordChangeToken} (newWrapKB) -> ok
-* POST /password/forgot/send_code () -> forgotPasswordToken
+* POST /password/forgot/send_code () -> passwordForgotToken
   * sends code to recovery method (email for now, maybe SMS later)
   * this is a short code, not a clickable link
-* POST /password/forgot/resend_code (forgotPasswordToken) -> re-sends code
-* POST /password/forgot/verify_code (forgotPasswordToken, code) -> accountResetToken
+* POST /password/forgot/resend_code {passwordForgotToken} -> re-sends code
+* POST /password/forgot/verify_code {passwordForgotToken} (code) -> accountResetToken
   * sets verified flag on recovery method
 * POST /get_random_bytes
 
@@ -247,8 +249,8 @@ Attach new device for Sync
 
 Forgot password
 
-* POST /password/forgot/send_code (email) -> forgotPasswordToken
-* POST /password/forgot/verify_code (forgotPasswordToken, code) ->  accountResetToken
+* POST /password/forgot/send_code (email) -> passwordForgotToken
+* POST /password/forgot/verify_code {passwordForgotToken} (code) ->  accountResetToken
 * POST /account/reset {accountResetToken} (newAuthPW) -> ok
 * GOTO "Attach to new device"
 
@@ -287,7 +289,7 @@ All tokens have an associated tokenID. The server needs to maintain a table that
 Strong entropy is needed in the following places:
 
 * (server) initial creation kA, wrap(kB), and authSalt
-* (server) creation of sessionToken, keyFetchToken, accountResetToken, passwordChangeToken, and forgotPasswordToken
+* (server) creation of sessionToken, keyFetchToken, accountResetToken, passwordChangeToken, and passwordForgotToken
 
 On the server, code should get entropy from /dev/urandom via a function that uses it, like "crypto.randomBytes()" in node.js or "os.urandom()" in python.
 
