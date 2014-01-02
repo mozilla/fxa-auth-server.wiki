@@ -12,13 +12,13 @@ Clients have an email address and a password (which is never sent directly to th
 
 A slightly more complex protocol is used to obtain the sync encryption keys.
 
-The server remembers several secrets per client. The main one is the "verifier hash", which is used to test the client's knowledge of the account password. The other two secrets are `kA` and `wrap(kB)`: `kA` is the class-A sync key (for data which can be recovered through an email challenge link), and `wrap(kB)` is unwrapped by the client to get `kB` (for data which can only be recovered by knowledge of the password).
+The server remembers several secrets per client. The main one is the "verifier hash", which is used to test the client's knowledge of the account password. The other two secrets are `kA` and `wrap(wrap(kB))`: `kA` is the class-A sync key (for data which can be recovered through an email challenge link), and `wrap(wrap(kB))` is unwrapped by the client to get `kB` (for data which can only be recovered by knowledge of the password).
 
 ## Client-Side Key Stretching
 
 "Key Stretching" is the practice of running a password through a computationally-expensive one-way function before using it for encryption or authentication. The goal is to make brute-force dictionary attacks more expensive, by raising the cost of testing each guess.
 
-To protect the user's class-B data against a TLS-breaking eavesdropper or active compromise of our keyserver (so the attacker gets to see `authPW` as it is sent to the server), we perform some key stretching on the client. This makes it more difficult to brute-force the original password from `authPW`. To further improve protection against static compromise (where the attacker sees the stored verify-hash and wrap(kB) in the server's database), we do additional stretching on the server.
+To protect the user's class-B data against a TLS-breaking eavesdropper or active compromise of our keyserver (so the attacker gets to see `authPW` as it is sent to the server), we perform some key stretching on the client. This makes it more difficult to brute-force the original password from `authPW`. To further improve protection against static compromise (where the attacker sees the stored `verifyHash` and `wrap(wrap(kB))` in the server's database), we do additional stretching on the server.
 
 On the server, we use the memory-hard "scrypt" function (pronounced "ess-crypt") for this purpose, as motivated by the attacker-cost studies in [Identity/CryptoIdeas/01-PBKDF-scrypt](https://wiki.mozilla.org/Identity/CryptoIdeas/01-PBKDF-scrypt).
 
@@ -36,11 +36,11 @@ The first act performed by a user is to create the account. They enter email+pas
 
 The server creates a random 32-byte `authSalt`, and uses it to stretch `authPW` further, using scrypt (64k/8/1), to derive `bigStretchedPW` and `verifyHash`. It then stores `authSalt` and `verifyHash` in the database.
 
-In addition, the server creates both kA and wrap(kB) as randomly-generated 256-bit (32-byte) strings. It stores these, along with all the remaining values, indexed by email, in the account table where they can be retrieved later.
+In addition, the server creates both `kA` and `wrap(wrap(kB))` as randomly-generated 256-bit (32-byte) strings. It stores these, along with all the remaining values, indexed by email, in the account table where they can be retrieved later.
 
 After using `/account/create`, clients immediately perform a login as described below.
 
-To prevent fixation attacks, we require new accounts to verify their configured recovery email address before letting them learn the generated keys or obtain a signed certificate. The server will send email with a URL that contains a long random "verification code" in the "fragment" hash. This URL points to a static page with some javascript that submits the code to the `POST /account/recovery_methods/verify_code` API. The URL can be clicked by any browser (it is not bound to anything), and when the API is hit, the account is marked as verified.
+To prevent fixation attacks, we require new accounts to verify their configured recovery email address before letting them learn the generated keys or obtain a signed certificate. The server will send email with a URL that contains a long random "verification code" in a query argument. This URL points to a static page with some javascript that submits the code to the `POST /account/recovery_methods/verify_code` API. The URL can be clicked by any browser (it is not bound to anything), and when the API is hit, the account is marked as verified.
 
 # Login: Obtaining the sessionToken
 
@@ -56,11 +56,11 @@ In the future, the `/account/login` endpoint may also accept two-factor authenti
 
 The `/account/login` call should also include information about the client device, such as a host name, profile name, model number, etc. This will be used to describe the session to the user later, when they enumerate their active sessions (for review and possible revocation).
 
-If the client wants to get encryption keys for Sync in addition to signed certificates, it should use `POST /account/login_and_get_keys`, which returns a keyFetchToken in addition to the usual sessionToken.
+If the client wants to get encryption keys for Sync in addition to signed certificates, it should use `POST /account/login?sync_keys=true`, which returns a keyFetchToken in addition to the usual sessionToken.
 
 ## Creating a Session
 
-Each successful call to `/account/login` or `/account/login_and_get_keys` results in a new session (with a unique+unguessable sessionToken). The server can support multiple sessions per account (typically one per client device, plus perhaps others for account-management portals). The sessionToken lasts forever (until revoked by a password change or explicit revocation command), and can be used an unlimited number of times.
+Each successful call to `/account/login` or `/account/login?sync_keys=true` results in a new session (with a unique+unguessable sessionToken). The server can support multiple sessions per account (typically one per client device, plus perhaps others for account-management portals). The sessionToken lasts forever (until revoked by a password change or explicit revocation command), and can be used an unlimited number of times.
 
 Many keyserver APIs require a HAWK-protected request that uses the sessionToken. Some of them require that the account be in the "verified" state:
 
@@ -95,17 +95,21 @@ For /certificate/sign, it is critical to enable payload verification by setting 
 
 # Fetching Sync Keys
 
-If the client also wants kA/kB for Sync, it uses `/account/login_and_get_keys` instead of `/account/login`. When the server sees this, in addition to creating a sessionToken, it also creates a `keyFetchToken` and extracts a second value from its HKDF call named `stretchWrap`. It then returns sessionToken, keyFetchToken, and stretchWrap to the client.
+If the client also wants kA/kB for Sync, it uses `/account/login?sync_keys=true` instead of `/account/login`. When the server sees this, in addition to creating a sessionToken, it also allocates a random `keyFetchToken` and prepares an encrypted response for a future call that will redeem this token.
 
-The client will use keyFetchToken below to obtain kA and wrap(kB). It will then combine another derivative of quickStretchedPW with stretchWrap to derive `unwrapBKey`, from which is can obtain the unwrapped kB.
+The client will use keyFetchToken (as described below) to obtain `kA` and `wrap(wrap(kB))`. It will then use `quickStretchedPW` to derive `unwrapBKey`, from which it can obtain the unwrapped `kB`.
 
 [[images/onepw-keys.png]]
 
-The keyFetchToken is used to derive tokenID and reqHMACkey, which are used in a HAWK request to the "GET /account/keys" API. It is also used to derive keyRequestKey, from which respHMACkey and respXORkey are derived.
+During the `/account/login?sync_keys=true` call, the server extracts a second value from its HKDF call named `wrapwrapKey`. It uses `wrapwrapKey` to unwrap `wrap(wrap(kB))` from its database (with a simple XOR) to derive `wrap(kB)` and holds this temporarily in memory (*not* in the database).
 
-The server pulls kA and wrap(kB) from the account table, concatenates them, encrypts the pair by XORing it with the derived respXORkey, and attaches a MAC generated with respHMACkey.
+The server then uses `keyFetchToken` to derive `tokenID`, `reqHMACkey`, and `keyRequestKey`. `keyRequestKey` is used to derive `respHMACkey` and `respXORkey`. The server concatenates `kA` and the temporary copy of `wrap(kB)`, then encrypts the pair by XORing it with `respXORkey`, and attaches a MAC generated with `respHMACkey`. It stores (`reqHMACkey`, `encryptedResponse`) in a short-lived database table indexed by `tokenID`, and returns `sessionToken` and `keyFetchToken` to the client.
+
+Note that `keyFetchToken` and `wrap(kB)` are *not* stored in the database. The goal is to make sure that nothing stored in the database enables an easy brute-force attack on the user's password: all saved values must include the long scrypt stretch in their derivation or protection.
 
 [[images/IdPAuth-keys-server.png]]
+
+Later, the client will use `keyFetchToken` to derive the same values as the server did, and uses `tokenID` and `reqHMACkey` to make a HAWK request to the "GET /account/keys" API. The server looks up the stored table entry with `tokenID`, checks the request HMAC for validity, then returns the pre-encrypted response and deletes the entry.
 
 The client recomputes the MAC, compares it (throwing an error if it doesn't match), extracts the ciphertext, XORs it with the derived respXORkey, then splits it into the separate kA and wrap(kB) values.
 
@@ -117,46 +121,44 @@ Finally, the server-provided wrap(kB) value is simply XORed with the password-de
 
 "kA" and "kB" enable the browser to encrypt/decrypt synchronized data records. They will be used to derive separate encryption and HMAC keys for each data collection (bookmarks, form-fill data, saved-password, open-tabs, etc). This will allow the user to share some data, but not everything, with a third party. The client may intentionally forget kA and kB (only retaining the derived keys) to reduce the power available to someone who steals their device.
 
-Note that /account/keys will not succeed until the account's email address has been verified. Also note that each keyFetchToken is single-use and short-lived: it will only be used for a specific kA/wrapKB message, and expires immediately if/when the account password is changed.
+Note that /account/keys will not succeed until the account's email address has been verified, which could take hours or days if the user does not respond to the challenge email promptly. Also note that each keyFetchToken is single-use and short-lived: it will only be used for a specific kA/wrapKB message, and expires immediately if/when the account password is changed.
 
-Crypto note: while the two returned keys are encrypted with (a derivative of) keyFetchToken, the keyFetchToken itself is sent over the (TLS-protected) wire without additional protection. This superfluous encryption will be more meaningful in a future protocol, in which SRP is used to protect the delivery of keyFetchToken. We retain this encryption step to minimize the changes to our existing (SRP-based) code.
+Crypto note: while the two returned keys are encrypted with (a derivative of) keyFetchToken, the keyFetchToken itself is sent over the (TLS-protected) wire without additional protection. This encryption protects the short-term server key-fetch-token table (indexed by `tokenID`) from brute-force attacks: if the server stored `wrapwrapKey` until the key-fetch token were redeemed, a database breach would yield `wrap(kB)` which only provides weak (PBKDF) protection against dictionary attacks. In addition, this encryption step minimizes the changes to our existing (SRP-based) code, and may become more meaningful in a future protocol which uses SRP to protect the keyFetchToken in transit.
 
 We use the `/account/keys` API (instead of merely returning the keys directly in `/account/login` and `password/change/start`) so that clients can forget the master password while they wait for the recovery email to be verified. If there were not a second key-fetch API, clients would need to poll with `/account/login` repeatedly until verification had finished, requiring both the original password and a new server-side keystretch operation each time.
 
 
 # Changing the Password
 
-The account may be reset in two circumstances: when the user changes their password, or when the user forgets their password.
+The account may be reset in two circumstances: when the user changes their password (i.e. they still know the old password), or when the user forgets their password.
 
-To change the password, the client uses a two-phase API. They start with a message to the `/password/change/start` endpoint. This accepts the same email and old-authPW that `/account/login` takes, plus the new authPW value (generated from the new password with the same stretching mechanism). The API creates a new random authSalt, then generates verifyHash and stretchWrap for both the old and new values. If the old verifyHash matches, the server allocates a `passwordChangeToken` and stores the new values in a database associated with it.
+To change the password from one known value to another, the client uses a two-phase API. They start with a message to the `/password/change/start` endpoint. This accepts the same email and old-authPW that `/account/login?sync_keys=true` takes, and returns both a `keyFetchToken` and a newly-allocated `passwordChangeToken`.
 
-Clients should then use the `keyFetchToken` to obtain and unwrap kB, then re-wrap it with the new stretchWrap value. This allows the password-changing client to retain their class-B data.
+Clients should then use the `keyFetchToken` and their old `unwrapBkey` to obtain and unwrap kB, then re-wrap it with the new `unwrapBkey` derived from their new password. This allows the password-changing client to retain their class-B data.
 
-Finally, the client sends the new wrap(kB) to the `/password/change/finish` endpoint, which is HAWK-authenticated by the `passwordChangeToken`. If accepted, the server looks up the new verifyHash and authSalt from the password-change table, then commits them (along with the new wrap(kB)) to the account database.
+Finally, the client sends the new `authPW` and `wrap(kB)` to the `/password/change/finish` endpoint, which is HAWK-authenticated by the `passwordChangeToken`. If accepted, the server generates a new random `authSalt`, derives the new `verifyHash`, encrypts `wrap(kB)` into `wrap(wrap(kB))`, and commits all three to the account database.
 
 [[images/onepw-change-password.png]]
 
 The `passwordChangeToken` is single-use and expires quickly, within 10 minutes.
 
-When the account is reset, all active sessions and tokens will be cancelled (disconnecting all devices from the account). The client should immediately establish a new session as described above.
-
-This API is only used when the user knows their old password: if they have forgotten the password, use the "/password/forgot" APIs below.
+When the account is reset (for any reason), all active sessions and tokens will be cancelled (disconnecting all devices from the account). The client should immediately establish a new session as described above.
 
 # Handling a Forgotten Password
  
 When the user has forgotten their password, they can use one of their "recovery methods" to obtain an accountResetToken. For now, this means we send a random code to the email address associated with their account. The user must copy this code from the email into their client, whereupon the client will get an accountResetToken that can be delivered to the API below.
 
-Note that, since the forgotten-password client never learns kB, any class-B data will be lost. This is necessary to protect class-B data from attackers who can read the users's email but do not know the account password (including those who compromise the IdP and the keyserver itself). When using /account/reset below, the server generates a new random wrap(kB) (just as it does during account creation).
+Note that, since the forgotten-password client never learns `kB`, any class-B data will be lost. This is necessary to protect class-B data from attackers who can read the users's email but do not know the account password (including those who compromise the IdP and the keyserver itself). When using `/account/reset` below, the server generates a new random `wrap(wrap(kB))` (just as it does during account creation).
 
-The /password/forgot/send_code API is used to ask the server to send a recovery code. This takes a recovery method, which for now is just an email address. This API is unauthenticated (after all, the user who has forgotten their password knows nothing but their email address). The server marks the corresponding account as "pending recovery", allocates a random passwordForgotToken for the account, creates a recovery code, and sends the code (with instructions) via email. The API returns passwordForgotToken to the client.
+The `/password/forgot/send_code` API is used to ask the server to send a recovery code. This takes a recovery method, which for now is just an email address. This API is unauthenticated (after all, the user who has forgotten their password knows nothing but their email address). The server marks the corresponding account as "pending recovery", allocates a random passwordForgotToken for the account, creates a recovery code, and sends the code (with instructions) via email. The API returns `passwordForgotToken` to the client.
 
-The user must copy the recovery code into the same browser where they started the process. The client then submits the code to /password/forgot/verify_code along with the passwordForgotToken they received. If they match, the server allocates a accountResetToken and returns it to the client. If they do not match, the server increments a counter (which is used to decide if an online guessing attack is happening).
+The user must copy the recovery code into the same browser where they started the process. The client then submits the code to `/password/forgot/verify_code` along with the `passwordForgotToken` they received. If they match, the server allocates a `accountResetToken` and returns it to the client. If they do not match, the server increments a counter (which is used to decide if an online guessing attack is happening).
 
 [[images/onepw-forgot-password.png]]
 
-passwordForgotToken can be used three times before it is exhausted. If the user guesses incorrectly this often, the client must call send_code again to get a new token and code. Each account has at most one token+code active at a time.
+`passwordForgotToken` can be used three times before it is exhausted. If the user guesses incorrectly this often, the client must call send_code again to get a new token and code. Each account has at most one token+code active at a time.
 
-The recovery code is initially a random 8-digit decimal number. If an attacker tries to sign in as someone else, hits the "forgot my password" button, then submits a guess to /password/forgot/verify_code, they will have a 1-in-100-million chance of success. If the server detects too many wrong guesses, it should increase the length of new codes. Another defensive technique is to require that users click an email link before being given the code: the server is told when the link is clicked, so the code will not be enabled until the email has been read. It remains to be seen whether this will be sufficient.
+The recovery code is initially a random 8-digit decimal number. If an attacker tries to sign in as someone else, hits the "forgot my password" button, then submits a guess to `/password/forgot/verify_code`, they will have a 1-in-100-million chance of success. If the server detects too many wrong guesses, it should increase the length of new codes. Another defensive technique is to require that users click an email link before being given the code: the server is told when the link is clicked, so the code will not be enabled until the email has been read. It remains to be seen whether this will be sufficient.
 
 The exact thresholds are TBD, but a nominal goal is to keep the chances of any attack succeeding to below 1-in-a-million per year. To achieve this, we can tolerate 100 verify_code failures in a single year (cumulative, totaled across all accounts) before we must increase the length of the code.
 
@@ -164,7 +166,7 @@ The exact thresholds are TBD, but a nominal goal is to keep the chances of any a
 
 The client puts their new password through the same stretching procedure as described in the new-account section above, resulting in a new authPW. The client then uses the accountResetToken to HAWK-authenticate a request to the `/account/reset` API, including the new authPW.
 
-If the request is accepted, the server generates a new random authSalt, computes a new verifyHash, and stores verifyHash in the database. It also creates a new random wrap(kB) value, cancels all active sessions and tokens (disconnecting all devices from the account), and sends a "your password has been changed" email to the user (perhaps including the IP address of the client which used the API).
+If the request is accepted, the server generates a new random authSalt, computes a new verifyHash, and stores verifyHash in the database. It also creates a new random `wrap(wrap(kB))` value, cancels all active sessions and tokens (disconnecting all devices from the account), and sends a "your password has been changed" email to the user (perhaps including the IP address of the client which used the API).
 
 All class-B data will be lost. The `/account/reset` API is just like the `/account/create` API, except that it is HAWK-authenticated by an accountResetToken, and requires that the email already be in the database (as opposed to forbidding that).
 
@@ -172,7 +174,7 @@ All class-B data will be lost. The `/account/reset` API is just like the `/accou
 
 accountResetToken is used to derive `tokenID` and `requestHMACkey` as usual, then the request data is delivered in the body of a HAWK request that uses tokenID as credentials.id and requestHMACkey as credentials.key . Note: it is critical to include the request body in the HAWK integrity check (options.payload=true, on both client and server), otherwise a man-in-the-middle could substitute their own authPW, giving them control over the account.
 
-After using /account/reset, clients should immediately perform the login protocol from above: a new sessionToken is required, since old sessions and tokens are revoked by /account/reset. Clients can retain the new authPW value during this process to avoid needing to run the key-stretching routine a second time.
+After using `/account/reset`, clients should immediately perform the login protocol from above: a new sessionToken is required, since old sessions and tokens are revoked by `/account/reset`. Clients can retain the new authPW value during this process to avoid needing to run the key-stretching routine a second time.
 
 # Deleting The Account
 
@@ -190,7 +192,7 @@ The device submits `authPW` to the `/account/destroy` endpoint. This request con
 * POST /account/create (email,authPW) -> ok (server sends verification email)
   * creates a user account
 * POST /account/login (email, authPW) -> sessionToken, emailVerified
-* POST /account/login_and_get_keys (authPW) -> sessionToken, stretchWrap, keyFetchToken, emailVerified
+* POST /account/login?sync_keys=true (authPW) -> sessionToken, keyFetchToken, emailVerified
 * GET /account/devices {sessionToken} () -> list of devices
 * GET /account/keys {keyFetchToken,needs-verf} () -> kA/wrap(kB)
   * single-use, only if email is verified, encrypted results
@@ -208,8 +210,8 @@ The device submits `authPW` to the `/account/destroy` endpoint. This request con
   * sets verified flag on recovery method
 * POST /certificate/sign {sessionToken,needs-verf} (pubkey) -> cert
   * only if recovery email is verified
-* POST /password/change/start {needs-verf} (email, authPW, newAuthPW) -> oldStretchWrap, newStretchWrap, keyFetchToken, passwordChangeToken
-* POST /password/change/finish {passwordChangeToken} (newWrapKB) -> ok
+* POST /password/change/start {needs-verf} (email, authPW) -> keyFetchToken, passwordChangeToken
+* POST /password/change/finish {passwordChangeToken} (newAuthPW, newWrapKB) -> ok
 * POST /password/forgot/send_code () -> passwordForgotToken
   * sends code to recovery method (email for now, maybe SMS later)
   * this is a short code, not a clickable link
@@ -241,7 +243,7 @@ Attach to new device
 
 Attach new device for Sync
 
-* POST /account/login_and_get_keys (email, authPW) -> sessionToken, stretchWrap, keyFetchToken, verifiedStatus
+* POST /account/login?sync_keys=true (email, authPW) -> sessionToken, keyFetchToken, verifiedStatus
   * if not verified, poll until verified
 * GET /account/keys {keyFetchToken,needs-verf} () -> kA/wrap(kB)
 * POST /certificate/sign {sessionToken} (pubkey) -> cert
@@ -257,9 +259,9 @@ Forgot password
 
 Change Password
 
-* POST /password/change/start {needs-verf} (email, authPW, newAuthPW) -> oldStretchWrap, newStretchWrap, keyFetchToken, passwordChangeToken
+* POST /password/change/start {needs-verf} (email, authPW) -> keyFetchToken, passwordChangeToken
 * GET /account/keys {keyFetchToken} () -> kA/wrap(kB)
-* POST /password/change/finish {passwordChangeToken} (newWrapKB) -> ok
+* POST /password/change/finish {passwordChangeToken} (newAuthPW, newWrapKB) -> ok
 * GOTO "Attach to new device"
 
 # HAWK Notes
@@ -282,13 +284,15 @@ These calls use HKDF to derive two values from the token:
 
 The client uses tokenID and reqHMACkey for a HAWK (https://github.com/hueniverse/hawk/) request to the API endpoint, using tokenID as "credentials.id" and reqHMACkey as "credentials.key". The server uses tokenID to look up the corresponding token, then derives reqHMACkey to validate the request.
 
-All tokens have an associated tokenID. The server needs to maintain a table that maps the tokenID to the token itself, so it can derive other values from the token later. The tokens are also associated with a specific account, so later API requests do not specify an email address or account ID.
+All tokens have an associated tokenID. For all tokens other than `keyFetchToken`, the server needs to maintain a table that maps the tokenID to the token itself, so it can derive other values from the token later. For `keyFetchToken`, the table should map tokenID to only reqHMACkey and the pre-encrypted response, to avoid retaining anything that could be used to decrypt the response.
+
+Each token is associated with a specific account, so later API requests do not need to specify an email address or account ID.
 
 # Crypto Notes
 
 Strong entropy is needed in the following places:
 
-* (server) initial creation kA, wrap(kB), and authSalt
+* (server) initial creation kA, wrap(wrap(kB)), and authSalt
 * (server) creation of sessionToken, keyFetchToken, accountResetToken, passwordChangeToken, and passwordForgotToken
 
 On the server, code should get entropy from /dev/urandom via a function that uses it, like "crypto.randomBytes()" in node.js or "os.urandom()" in python.
@@ -301,9 +305,9 @@ Each keystream must be unique. We define keyFetchToken to be a single-use random
 
 A slightly more-traditional alternative would be to use AES-CTR (with the same HMAC-SHA256 used here), with a randomly-generated IV. This is equally secure, but requires implementors to obtain an AES library (with CTR mode, which does not seem to be universal). An even more traditional technique would be AES-CBC, which introduces the need for padding and a way to specify the length of the plaintext. The additional specification complexity, plus the library load, leads me to prefer HKDF+XOR.
 
-kB is equal to the XOR of wrapKey (which is a deterministic function of the user's email address, password, salt, and the server-side stretching parameters) and the server's randomly-generated wrap(kB) value, making kB a random value too. Using XOR as a wrapping function allows us to avoid sending kB or wrap(kB) in the initial createAccount arguments.
+kB is equal to the XOR of wrapKey (which is a deterministic function of the user's email address, password, and hard-coded stretching parameters), the server's wrapwrapKey (a deterministic function of user's email address, password, the server's stretching parameters, and the server-side `authSalt`), and the server's randomly-generated `wrap(wrap(kB))` value, making kB a random value too. Using XOR as a wrapping function allows us to avoid sending any derivative of kB in the initial createAccount arguments, or depending upon client-side entropy sources.
 
-To make this technique safe, any time kB or the password is changed, the mainSalt should be changed too. Otherwise knowledge of both wrap(old-kB) and old-kB would reveal wrapKey, making it easy to deduce the new kB. Changing mainSalt causes wrapKey to change too, preventing this.
+To make this technique safe, any time kB or the password is changed, the authSalt should be changed too. Otherwise knowledge of both wrap(wrap(old-kB)) and old-kB would reveal wrapKey, making it easy to deduce the new kB. Changing authSalt causes wrapwrapKey to change too, preventing this.
 
 There is no MAC on wrap(kB). If the keyserver chooses to deliver a bogus wrap(kB) or kA, the client will discover the problem a moment later when it talks to a storage server and attempts to retrieve data from an unrecognized collection-ID (since we intend to derive collection-IDs from the key used to encrypt their data, which will be derived from kA or kB as appropriate). It might be useful to add a checksum to kA and wrap(kB) to detect accidental corruption (e.g. store and deliver kA+SHA256(kA)), but this doesn't protect against intentional changes. We omit this checksum for now, assuming that disks will be reliable enough to let us never experience such failures.
 
@@ -325,7 +329,7 @@ As with the SRP-based protocol, if the client is implemented in web content, the
 
 In V2, we plan to add an optional second password with improved security. The general idea is to use the original SRP protocol, with the second password as input (not using the first password), to produce kB. The API to perform SRP will be gated by the sessionToken, as will use of the scrypt-helper, which could marginally improve our DoS story.
 
-If an account is configured for a second password, the `/account/login_and_get_keys` request will return a field to that effect, instead of stretchWrap and keyFetchToken. Changing from one password to two, or vice versa, will involve extra API calls.
+If an account is configured for a second password, the `/account/login?sync_keys=true` request will return a field to that effect, instead of a keyFetchToken. Changing from one password to two, or vice versa, will involve extra API calls.
 
 Use of a second password will restore all the security properties of the original protocol: only the scrypt-helper gets the "easy" brute-force attack, and the only "hard" brute-force attacks are available to a malicious active server or a TLS-level eavesdropper on the create-account and forgot-password flows. kA is protected from all eavesdroppers.
 
@@ -336,13 +340,13 @@ The following endpoints are modified:
 * `POST /account/create` (gets authPW instead of srpV/srpSalt)
 * `POST /account/reset` (gets authPW instead of wrapKB/srpV/srpSalt, parameters are not encrypted)
 * `POST /account/delete` (gets authPW instead of HAWK-with-authtoken)
-* `POST /password/change/start` (gets old/new authPW, not authToken, returns passwordChangeToken instead of accountResetToken, returns old/new stretchWrap)
+* `POST /password/change/start` (gets old authPW, not authToken, returns passwordChangeToken instead of accountResetToken)
 
 these endpoints are added:
 
 * `POST /password/change/finish`
 * `POST /account/login`
-* `POST /account/login_and_get_keys`
+* `POST /account/login?sync_keys=true`
 
 and these are removed:
 
