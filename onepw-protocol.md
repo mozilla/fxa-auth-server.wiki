@@ -134,7 +134,7 @@ The account may be reset in two circumstances: when the user changes their passw
 
 To change the password from one known value to another, the client uses a two-phase API. They start with a message to the `/password/change/start` endpoint. This accepts the same email and old-authPW that `/account/login?sync_keys=true` takes, and returns both a `keyFetchToken` and a newly-allocated `passwordChangeToken`.
 
-Clients should then use the `keyFetchToken` and their old `unwrapBkey` to obtain and unwrap kB, then re-wrap it with the new `unwrapBkey` derived from their new password. This allows the password-changing client to retain their class-B data.
+Clients should then use the `keyFetchToken` and their old `unwrapBkey` to obtain and unwrap kB, then re-wrap it with the new `unwrapBkey` derived from their new password. This allows the password-changing client to retain their class-B data. `kA` is unchanged (and uninvolved in the protocol), so they retain their class-A data too.
 
 Finally, the client sends the new `authPW` and `wrap(kB)` to the `/password/change/finish` endpoint, which is HAWK-authenticated by the `passwordChangeToken`. If accepted, the server generates a new random `authSalt`, derives the new `verifyHash`, encrypts `wrap(kB)` into `wrap(wrap(kB))`, and commits all three to the account database.
 
@@ -148,7 +148,7 @@ When the account is reset (for any reason), all active sessions and tokens will 
  
 When the user has forgotten their password, they can use one of their "recovery methods" to obtain an accountResetToken. For now, this means we send a random code to the email address associated with their account. The user must copy this code from the email into their client, whereupon the client will get an accountResetToken that can be delivered to the API below.
 
-Note that, since the forgotten-password client never learns `kB`, any class-B data will be lost. This is necessary to protect class-B data from attackers who can read the users's email but do not know the account password (including those who compromise the IdP and the keyserver itself). When using `/account/reset` below, the server generates a new random `wrap(wrap(kB))` (just as it does during account creation).
+Note that, since the forgotten-password client never learns `kB`, any class-B data will be lost. This is necessary to protect class-B data from attackers who can read the users's email but do not know the account password (including those who compromise the IdP and the keyserver itself). When using `/account/reset` below, the server generates a new random `wrap(wrap(kB))` (just as it does during account creation). `kA` remains unchanged, allowing the user to recover their class-A data.
 
 The `/password/forgot/send_code` API is used to ask the server to send a recovery code. This takes a recovery method, which for now is just an email address. This API is unauthenticated (after all, the user who has forgotten their password knows nothing but their email address). The server marks the corresponding account as "pending recovery", allocates a random passwordForgotToken for the account, creates a recovery code, and sends the code (with instructions) via email. The API returns `passwordForgotToken` to the client.
 
