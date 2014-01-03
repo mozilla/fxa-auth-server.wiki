@@ -56,11 +56,11 @@ In the future, the `/account/login` endpoint may also accept two-factor authenti
 
 The `/account/login` call should also include information about the client device, such as a host name, profile name, model number, etc. This will be used to describe the session to the user later, when they enumerate their active sessions (for review and possible revocation).
 
-If the client wants to get encryption keys for Sync in addition to signed certificates, it should use `POST /account/login?sync_keys=true`, which returns a keyFetchToken in addition to the usual sessionToken.
+If the client wants to get encryption keys for Sync in addition to signed certificates, it should use `POST /account/login?keys=true`, which returns a keyFetchToken in addition to the usual sessionToken.
 
 ## Creating a Session
 
-Each successful call to `/account/login` or `/account/login?sync_keys=true` results in a new session (with a unique+unguessable sessionToken). The server can support multiple sessions per account (typically one per client device, plus perhaps others for account-management portals). The sessionToken lasts forever (until revoked by a password change or explicit revocation command), and can be used an unlimited number of times.
+Each successful call to `/account/login` or `/account/login?keys=true` results in a new session (with a unique+unguessable sessionToken). The server can support multiple sessions per account (typically one per client device, plus perhaps others for account-management portals). The sessionToken lasts forever (until revoked by a password change or explicit revocation command), and can be used an unlimited number of times.
 
 Many keyserver APIs require a HAWK-protected request that uses the sessionToken. Some of them require that the account be in the "verified" state:
 
@@ -95,13 +95,13 @@ For /certificate/sign, it is critical to enable payload verification by setting 
 
 # Fetching Sync Keys
 
-If the client also wants kA/kB for Sync, it uses `/account/login?sync_keys=true` instead of `/account/login`. When the server sees this, in addition to creating a sessionToken, it also allocates a random `keyFetchToken` and prepares an encrypted response for a future call that will redeem this token.
+If the client also wants kA/kB for Sync, it uses `/account/login?keys=true` instead of `/account/login`. When the server sees this, in addition to creating a sessionToken, it also allocates a random `keyFetchToken` and prepares an encrypted response for a future call that will redeem this token.
 
 The client will use keyFetchToken (as described below) to obtain `kA` and `wrap(wrap(kB))`. It will then use `quickStretchedPW` to derive `unwrapBKey`, from which it can obtain the unwrapped `kB`.
 
 [[images/onepw-keys.png]]
 
-During the `/account/login?sync_keys=true` call, the server extracts a second value from its HKDF call named `wrapwrapKey`. It uses `wrapwrapKey` to unwrap `wrap(wrap(kB))` from its database (with a simple XOR) to derive `wrap(kB)` and holds this temporarily in memory (*not* in the database).
+During the `/account/login?keys=true` call, the server extracts a second value from its HKDF call named `wrapwrapKey`. It uses `wrapwrapKey` to unwrap `wrap(wrap(kB))` from its database (with a simple XOR) to derive `wrap(kB)` and holds this temporarily in memory (*not* in the database).
 
 The server then uses `keyFetchToken` to derive `tokenID`, `reqHMACkey`, and `keyRequestKey`. `keyRequestKey` is used to derive `respHMACkey` and `respXORkey`. The server concatenates `kA` and the temporary copy of `wrap(kB)`, then encrypts the pair by XORing it with `respXORkey`, and attaches a MAC generated with `respHMACkey`. It stores (`reqHMACkey`, `encryptedResponse`) in a short-lived database table indexed by `tokenID`, and returns `sessionToken` and `keyFetchToken` to the client.
 
@@ -132,7 +132,7 @@ We use the `/account/keys` API (instead of merely returning the keys directly in
 
 The account may be reset in two circumstances: when the user changes their password (i.e. they still know the old password), or when the user forgets their password.
 
-To change the password from one known value to another, the client uses a two-phase API. They start with a message to the `/password/change/start` endpoint. This accepts the same email and old-authPW that `/account/login?sync_keys=true` takes, and returns both a `keyFetchToken` and a newly-allocated `passwordChangeToken`.
+To change the password from one known value to another, the client uses a two-phase API. They start with a message to the `/password/change/start` endpoint. This accepts the same email and old-authPW that `/account/login?keys=true` takes, and returns both a `keyFetchToken` and a newly-allocated `passwordChangeToken`.
 
 Clients should then use the `keyFetchToken` and their old `unwrapBkey` to obtain and unwrap kB, then re-wrap it with the new `unwrapBkey` derived from their new password. This allows the password-changing client to retain their class-B data. `kA` is unchanged (and uninvolved in the protocol), so they retain their class-A data too.
 
@@ -192,7 +192,7 @@ The device submits `authPW` to the `/account/destroy` endpoint. This request con
 * POST /account/create (email,authPW) -> ok (server sends verification email)
   * creates a user account
 * POST /account/login (email, authPW) -> sessionToken, emailVerified
-* POST /account/login?sync_keys=true (authPW) -> sessionToken, keyFetchToken, emailVerified
+* POST /account/login?keys=true (authPW) -> sessionToken, keyFetchToken, emailVerified
 * GET /account/devices {sessionToken} () -> list of devices
 * GET /account/keys {keyFetchToken,needs-verf} () -> kA/wrap(kB)
   * single-use, only if email is verified, encrypted results
@@ -243,7 +243,7 @@ Attach to new device
 
 Attach new device for Sync
 
-* POST /account/login?sync_keys=true (email, authPW) -> sessionToken, keyFetchToken, verifiedStatus
+* POST /account/login?keys=true (email, authPW) -> sessionToken, keyFetchToken, verifiedStatus
   * if not verified, poll until verified
 * GET /account/keys {keyFetchToken,needs-verf} () -> kA/wrap(kB)
 * POST /certificate/sign {sessionToken} (pubkey) -> cert
@@ -329,7 +329,7 @@ As with the SRP-based protocol, if the client is implemented in web content, the
 
 In V2, we plan to add an optional second password with improved security. The general idea is to use the original SRP protocol, with the second password as input (not using the first password), to produce kB. The API to perform SRP will be gated by the sessionToken, as will use of the scrypt-helper, which could marginally improve our DoS story.
 
-If an account is configured for a second password, the `/account/login?sync_keys=true` request will return a field to that effect, instead of a keyFetchToken. Changing from one password to two, or vice versa, will involve extra API calls.
+If an account is configured for a second password, the `/account/login?keys=true` request will return a field to that effect, instead of a keyFetchToken. Changing from one password to two, or vice versa, will involve extra API calls.
 
 Use of a second password will restore all the security properties of the original protocol: only the scrypt-helper gets the "easy" brute-force attack, and the only "hard" brute-force attacks are available to a malicious active server or a TLS-level eavesdropper on the create-account and forgot-password flows. kA is protected from all eavesdroppers.
 
@@ -346,7 +346,7 @@ these endpoints are added:
 
 * `POST /password/change/finish`
 * `POST /account/login`
-* `POST /account/login?sync_keys=true`
+* `POST /account/login?keys=true`
 
 and these are removed:
 
