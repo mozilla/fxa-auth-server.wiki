@@ -93,7 +93,7 @@ The requestHMACkey is used in a HAWK request to provide integrity over many APIs
 
 For /certificate/sign, it is critical to enable payload verification by setting options.payload=true (on both client and server). Otherwise a man-in-the-middle could submit their own public key, get it signed, and control the user's account when speaking to other relying parties (including deleting the user's data on the Sync storage servers).
 
-# Fetching Sync Keys
+# <a name="fetching-sync-keys"/> Fetching Sync Keys
 
 If the client also wants kA/kB for Sync, it uses `/account/login?keys=true` instead of `/account/login`. When the server sees this, in addition to creating a sessionToken, it also allocates a random `keyFetchToken` and prepares an encrypted response for a future call that will redeem this token.
 
