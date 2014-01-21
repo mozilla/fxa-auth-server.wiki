@@ -145,22 +145,21 @@ The `passwordChangeToken` is single-use and expires quickly, within 10 minutes.
 When the account is reset (for any reason), all active sessions and tokens will be cancelled (disconnecting all devices from the account). The client should immediately establish a new session as described above.
 
 # Handling a Forgotten Password
- 
-When the user has forgotten their password, they can use one of their "recovery methods" to obtain an accountResetToken. For now, this means we send a random code to the email address associated with their account. The user must copy this code from the email into their client, whereupon the client will get an accountResetToken that can be delivered to the API below.
+
+When the user has forgotten their password, they will use a web-based flow to reset the account. This starts by visiting a page on the fxa-content-server, continues by sending an email with a secret code to the user, then finishes when the user clicks on a link in that email and establishes a new password.
 
 Note that, since the forgotten-password client never learns `kB`, any class-B data will be lost. This is necessary to protect class-B data from attackers who can read the users's email but do not know the account password (including those who compromise the IdP and the keyserver itself). When using `/account/reset` below, the server generates a new random `wrap(wrap(kB))` (just as it does during account creation). `kA` remains unchanged, allowing the user to recover their class-A data.
 
-The `/password/forgot/send_code` API is used to ask the server to send a recovery code. This takes a recovery method, which for now is just an email address. This API is unauthenticated (after all, the user who has forgotten their password knows nothing but their email address). The server marks the corresponding account as "pending recovery", allocates a random passwordForgotToken for the account, creates a recovery code, and sends the code (with instructions) via email. The API returns `passwordForgotToken` to the client.
+The fxa-content-server "forgot my password" page takes the user's email address and submits it to the `/password/forgot/send_code` API (other recovery methods may be added in the future, like a phone number for SMS, but for now we only handle email). This API is unauthenticated (after all, the user who has forgotten their password knows nothing but their email address).
 
-The user must copy the recovery code into the same browser where they started the process. The client then submits the code to `/password/forgot/verify_code` along with the `passwordForgotToken` they received. If they match, the server allocates a `accountResetToken` and returns it to the client. If they do not match, the server increments a counter (which is used to decide if an online guessing attack is happening).
+The server marks the corresponding account as "pending recovery", allocates a random passwordForgotToken for the account, creates a recovery code, and sends email to the user with instructions and a URL (pointing at the fxa-content-server) with both the passwordForgotToken and the recovery code as query-args.
+
+When the user clicks this link, the fxa-content-server page that gets loaded will submit the token and code to the `/password/forgot/verify_code` API. When the server sees a matching token and code, it allocates an `accountResetToken` and returns it to the client (page) that submitted them. The client can then use the `accountResetToken` to establish a new password as described below. This all takes place in a web browser.
 
 [[images/onepw-forgot-password.png]]
 
-`passwordForgotToken` can be used three times before it is exhausted. If the user guesses incorrectly this often, the client must call send_code again to get a new token and code. Each account has at most one token+code active at a time.
 
-The recovery code is initially a random 8-digit decimal number. If an attacker tries to sign in as someone else, hits the "forgot my password" button, then submits a guess to `/password/forgot/verify_code`, they will have a 1-in-100-million chance of success. If the server detects too many wrong guesses, it should increase the length of new codes. Another defensive technique is to require that users click an email link before being given the code: the server is told when the link is clicked, so the code will not be enabled until the email has been read. It remains to be seen whether this will be sufficient.
-
-The exact thresholds are TBD, but a nominal goal is to keep the chances of any attack succeeding to below 1-in-a-million per year. To achieve this, we can tolerate 100 verify_code failures in a single year (cumulative, totaled across all accounts) before we must increase the length of the code.
+The API uses a distinct token and code for historical reasons: the original scheme assumed an agent-based flow instead of a web-based one, in which the user's browser chrome (or other client) would remember the passwordForgotToken while waiting for the user to transcribe the recovery code from the email into the client. In that scheme, the code needed to be short enough to transcribe, and there were additional security considerations involving limited re-use of the `passwordForgotToken` and code length. In the new web-based flow, the recovery code is a full-strength (256-bit) random string.
 
 ## Using accountResetToken
 
