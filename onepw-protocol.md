@@ -38,9 +38,11 @@ The server creates a random 32-byte `authSalt`, and uses it to stretch `authPW` 
 
 In addition, the server creates both `kA` and `wrap(wrap(kB))` as randomly-generated 256-bit (32-byte) strings. It stores these, along with all the remaining values, indexed by email, in the account table where they can be retrieved later.
 
-After using `/account/create`, clients immediately perform a login as described below.
+The `/account/create` call allocates and returns a `sessionToken` (described below), just as if the client had immediately performed a login. In addition, if the `/account/create` request path included a queryarg of `keys=true`, the call will allocate and return a `keyFetchToken` (also described below).
 
 To prevent fixation attacks, we require new accounts to verify their configured recovery email address before letting them learn the generated keys or obtain a signed certificate. The server will send email with a URL that contains a long random "verification code" in a query argument. This URL points to a static page with some javascript that submits the code to the `POST /account/recovery_methods/verify_code` API. The URL can be clicked by any browser (it is not bound to anything), and when the API is hit, the account is marked as verified.
+
+The account will issue sessionTokens and keyFetchTokens without email verification, but they cannot be used (for much) until verification is complete.
 
 # Login: Obtaining the sessionToken
 
