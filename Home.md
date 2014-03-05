@@ -1,1 +1,1 @@
-Welcome to the picl-idp wiki!
+Welcome to the Firefox Accounts Auth Server wiki!
