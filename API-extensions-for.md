@@ -36,7 +36,7 @@ Successful requests will produce a "200 OK" response with following format:
 
 ## POST /v1/msisdn/verify_code
 
-:lock: HAWK-authenticated with msisdnSessionToken.
+:lock: HAWK-authenticated with an `msisdnSessionToken`.
 
 This verifies the SMS code sent to an MSISDN. It also signs a public key provided by the client, which can be used to generate Browser ID assertions.
 
@@ -90,7 +90,7 @@ The signed certificate includes these additional claims:
 
 ## POST /v1/msisdn/resend_code
 
-:lock: HAWK-authenticated with msisdnSessionToken.
+:lock: HAWK-authenticated with an `msisdnSessionToken`.
 
 This triggers the sending of an SMS code the MSISDN registered in /v1/msisdn/register. 
 
@@ -117,6 +117,37 @@ curl -v \
 Successful requests will produce a "200 OK" response with following format:
 
 ```json
-{
-}
+{}
+```
+
+## POST /v1/msisdn/destroy
+
+:lock: HAWK-authenticated with an `msisdnSessionToken`.
+
+This completely removes a previously registered MSISDN.
+
+___Parameters___w
+* msisdn - a MSISDN in E.164 format
+
+### Request
+
+The request must include a Hawk header that authenticates the request (including payload) using a `msisdnSessionToken` received from `/v1/msisdn/register`.
+
+```sh
+curl -v \
+-X POST \
+-H "Content-Type: application/json" \
+"https://accounts.firefox.com/v1/msisdn/destroy" \
+-H 'Authorization: Hawk id="d4c5b1e3f5791ef83896c27519979b93a45e6d0da34c7509c5632ac35b28b48d", ts="1373391043", nonce="ohQjqb", hash="vBODPWhDhiRWM4tmI9qp+np+3aoqEFzdGuGk0h7bh9w=", mac="LAnpP3P2PXelC6hUoUaHP72nCqY5Iibaa3eeiGBqIIU="' \
+-d '{
+  "msisdn": "+442071838750"
+}'
+```
+
+### Response
+
+Successful requests will produce a "200 OK" response with following format:
+
+```json
+{}
 ```
