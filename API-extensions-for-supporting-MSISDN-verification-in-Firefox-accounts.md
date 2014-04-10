@@ -1,8 +1,8 @@
 # API Endpoints
-  * [/v1/msisdn/register](#post-v1registercreate)
-  * [/v1/msisdn/verify_code](#post-v1msisdnverifycode)
-  * [/v1/msisdn/resend_code](#post-v1msisdnresendcode)
-  * [/v1/msisdn/destroy](#post-v1msisdndestroy)
+  * [POST /v1/msisdn/register](#post-v1msisdnregister)
+  * [POST /v1/msisdn/verify_code](#post-v1msisdnverify_code)
+  * [POST /v1/msisdn/resend_code](#post-v1msisdnresend_code)
+  * [POST /v1/msisdn/destroy](#post-v1msisdndestroy)
 
 ## POST /v1/msisdn/register
 
