@@ -1,9 +1,9 @@
 # API Endpoints
-  * /v1/msisdn/register
-  * /v1/msisdn/verify_code
-  * /v1/msisdn/status
-  * /v1/msisdn/destroy
-  * /v1/msisdn/resend_code (optional)
+  * /v1/msisdn/register (#post-v1registercreate)
+  * /v1/msisdn/verify_code (#post-v1msisdnverifycode)
+  * /v1/msisdn/resend_code (#post-v1msisdnresendcode)
+  * /v1/msisdn/status (#post-v1msisdnstatus) (optional)
+  * /v1/msisdn/destroy (#post-v1msisdndestroy)
 
 ## POST /v1/msisdn/register
 
@@ -61,11 +61,11 @@ The request must include a Hawk header that authenticates the request (including
 curl -v \
 -X POST \
 -H "Content-Type: application/json" \
-"https://accounts.firefox.com/v1/msisdn/register" \
+"https://accounts.firefox.com/v1/msisdn/verify_code" \
 -H 'Authorization: Hawk id="d4c5b1e3f5791ef83896c27519979b93a45e6d0da34c7509c5632ac35b28b48d", ts="1373391043", nonce="ohQjqb", hash="vBODPWhDhiRWM4tmI9qp+np+3aoqEFzdGuGk0h7bh9w=", mac="LAnpP3P2PXelC6hUoUaHP72nCqY5Iibaa3eeiGBqIIU="' \
 -d '{
   "msisdn": "+442071838750",
-  "code": "28411c4725f140c899a63f063a603259",
+  "code": "e3c5b0e3f5391e134596c27519979b93a45e6d0da34c7509c5632ac35b28b48d",
   "publicKey": {
     "algorithm":"RS",      "n":"4759385967235610503571494339196749614544606692567785790953934768202714280652973091341316862993582789079872007974809511698859885077002492642203267408776123",
     "e":"65537"
@@ -88,3 +88,35 @@ The signed certificate includes these additional claims:
 
 * fxa-verifiedMSISDN - the user's verified MSISDN
 
+## POST /v1/msisdn/resend_code
+
+:lock: HAWK-authenticated with msisdnSessionToken.
+
+This triggers the sending of an SMS code the MSISDN registered in /v1/msisdn/register. 
+
+___Parameters___
+* msisdn - a MSISDN in E.164 format
+
+### Request
+
+The request must include a Hawk header that authenticates the request (including payload) using a `msisdnSessionToken` received from `/v1/msisdn/register`.
+
+```sh
+curl -v \
+-X POST \
+-H "Content-Type: application/json" \
+"https://accounts.firefox.com/v1/msisdn/resend_code" \
+-H 'Authorization: Hawk id="d4c5b1e3f5791ef83896c27519979b93a45e6d0da34c7509c5632ac35b28b48d", ts="1373391043", nonce="ohQjqb", hash="vBODPWhDhiRWM4tmI9qp+np+3aoqEFzdGuGk0h7bh9w=", mac="LAnpP3P2PXelC6hUoUaHP72nCqY5Iibaa3eeiGBqIIU="' \
+-d '{
+  "msisdn": "+442071838750"
+}'
+```
+
+### Response
+
+Successful requests will produce a "200 OK" response with following format:
+
+```json
+{
+}
+```
