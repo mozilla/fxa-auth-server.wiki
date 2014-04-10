@@ -126,7 +126,7 @@ Successful requests will produce a "200 OK" response with following format:
 
 This completely removes a previously registered MSISDN.
 
-___Parameters___w
+___Parameters___
 * msisdn - a MSISDN in E.164 format
 
 ### Request
