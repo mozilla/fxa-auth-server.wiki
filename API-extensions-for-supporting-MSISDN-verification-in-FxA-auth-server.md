@@ -37,7 +37,7 @@ Successful requests will produce a "200 OK" response with following format:
 
 :lock: HAWK-authenticated with an `msisdnSessionToken`.
 
-This verifies the SMS code sent to an MSISDN. The server is given a public key, and returns a signed certificate using the same JWT-like mechanism as a BrowserID primary IdP would (see the [browserid-certifier project](https://github.com/mozilla/browserid-certifier for details)). The signed certificate includes a `principal.email` property to indicate a "Firefox Account-like" identifier (a uuid at the account server's primary domain). TODO: add discussion regarding promises how stable this id will: likely not stable for MSISDN alone, but probably stable for MSISDN+`msisdnSessionToken`.
+This verifies the SMS code sent to an MSISDN. The server is given a public key, and returns a signed certificate using the same JWT-like mechanism as a BrowserID primary IdP would (see the [browserid-certifier project](https://github.com/mozilla/browserid-certifier for details)). The signed certificate includes a `principal.email` property to indicate a "Firefox Account-like" identifier (a uuid at the account server's primary domain). TODO: add discussion about how this id will likely *not* be stable for repeated calls to this endpoint with the same MSISDN (alone), but probably stable for repeated calls with the same MSISDN+`msisdnSessionToken`.
 
 ___Parameters___
 * msisdn - a MSISDN in E.164 format
