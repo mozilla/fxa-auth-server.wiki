@@ -1,9 +1,9 @@
 # API Endpoints
   * /v1/msisdn/register
-  * /v1/msisdn/resend_code
   * /v1/msisdn/verify_code
   * /v1/msisdn/status
   * /v1/msisdn/destroy
+  * /v1/msisdn/resend_code (optional)
 
 ## POST /v1/msisdn/register
 
@@ -33,3 +33,58 @@ Successful requests will produce a "200 OK" response with following format:
   "msisdnSessionToken": "27cd4f4a4aa03d7d186a2ec81cbf19d5c8a604713362df9ee15c4f4a4aa03d7d"
 }
 ```
+
+## POST /v1/msisdn/verify_code
+
+:lock: HAWK-authenticated with msisdnSessionToken.
+
+This verifies the SMS code sent to an MSISDN. It also signs a public key provided by the client, which can be used to generate Browser ID assertions.
+
+___Parameters___
+* msisdn - a MSISDN in E.164 format
+* code - the SMS verification code sent to the MSISDN
+* publicKey - the key to sign (run `bin/generate-keypair` from [jwcrypto](https://github.com/mozilla/jwcrypto))
+    * algorithm - "RS" or "DS"
+    * n - RS only
+    * e - RS only
+    * y - DS only
+    * p - DS only
+    * q - DS only
+    * g - DS only
+* duration - time interval from now when the certificate will expire in seconds
+
+### Request
+
+The request must include a Hawk header that authenticates the request (including payload) using a `msisdnSessionToken` received from `/v1/msisdn/register`.
+
+```sh
+curl -v \
+-X POST \
+-H "Content-Type: application/json" \
+"https://accounts.firefox.com/v1/msisdn/register" \
+-H 'Authorization: Hawk id="d4c5b1e3f5791ef83896c27519979b93a45e6d0da34c7509c5632ac35b28b48d", ts="1373391043", nonce="ohQjqb", hash="vBODPWhDhiRWM4tmI9qp+np+3aoqEFzdGuGk0h7bh9w=", mac="LAnpP3P2PXelC6hUoUaHP72nCqY5Iibaa3eeiGBqIIU="' \
+-d '{
+  "msisdn": "+442071838750",
+  "code": "28411c4725f140c899a63f063a603259",
+  "publicKey": {
+    "algorithm":"RS",      "n":"4759385967235610503571494339196749614544606692567785790953934768202714280652973091341316862993582789079872007974809511698859885077002492642203267408776123",
+    "e":"65537"
+  },
+  "duration": 86400000
+}'
+```
+
+### Response
+
+Successful requests will produce a "200 OK" response with following format:
+
+```json
+{
+  "cert": "eyJhbGciOiJEUzI1NiJ9.eyJwdWJsaWMta2V5Ijp7ImFsZ29yaXRobSI6IlJTIiwibiI6IjU3NjE1NTUwOTM3NjU1NDk2MDk4MjAyMjM2MDYyOTA3Mzg5ODMyMzI0MjUyMDY2Mzc4OTA0ODUyNDgyMjUzODg1MTA3MzQzMTY5MzI2OTEyNDkxNjY5NjQxNTQ3NzQ1OTM3NzAxNzYzMTk1NzQ3NDI1NTEyNjU5NjM2MDgwMzYzNjE3MTc1MzMzNjY5MzEyNTA2OTk1MzMyNDMiLCJlIjoiNjU1MzcifSwicHJpbmNpcGFsIjp7ImVtYWlsIjoiZm9vQGV4YW1wbGUuY29tIn0sImlhdCI6MTM3MzM5MjE4OTA5MywiZXhwIjoxMzczMzkyMjM5MDkzLCJpc3MiOiIxMjcuMC4wLjE6OTAwMCJ9.l5I6WSjsDIwCKIz_9d3juwHGlzVcvI90T2lv2maDlr8bvtMglUKFFWlN_JEzNyPBcMDrvNmu5hnhyN7vtwLu3Q"
+}
+```
+
+The signed certificate includes these additional claims:
+
+* fxa-verifiedMSISDN - the user's verified MSISDN
+
