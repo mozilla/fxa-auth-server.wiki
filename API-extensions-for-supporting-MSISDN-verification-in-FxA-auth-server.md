@@ -151,3 +151,6 @@ Successful requests will produce a "200 OK" response with following format:
 ```json
 {}
 ```
+
+# Related
+* TEF proposal (fergm): https://wiki.mozilla.org/Loop/Architecture/ID
