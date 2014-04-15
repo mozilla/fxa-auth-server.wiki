@@ -17,7 +17,7 @@ ___Parameters___
 curl -v \
 -X POST \
 -H "Content-Type: application/json" \
-"https://accounts.firefox.com/v1/msisdn/register" \
+"https://api.accounts.firefox.com/v1/msisdn/register" \
 -d '{
   "msisdn": "+442071838750"
 }'
@@ -60,7 +60,7 @@ The request must include a Hawk header that authenticates the request (including
 curl -v \
 -X POST \
 -H "Content-Type: application/json" \
-"https://accounts.firefox.com/v1/msisdn/verify_code" \
+"https://api.accounts.firefox.com/v1/msisdn/verify_code" \
 -H 'Authorization: Hawk id="d4c5b1e3f5791ef83896c27519979b93a45e6d0da34c7509c5632ac35b28b48d", ts="1373391043", nonce="ohQjqb", hash="vBODPWhDhiRWM4tmI9qp+np+3aoqEFzdGuGk0h7bh9w=", mac="LAnpP3P2PXelC6hUoUaHP72nCqY5Iibaa3eeiGBqIIU="' \
 -d '{
   "msisdn": "+442071838750",
@@ -106,7 +106,7 @@ The request must include a Hawk header that authenticates the request (including
 curl -v \
 -X POST \
 -H "Content-Type: application/json" \
-"https://accounts.firefox.com/v1/msisdn/resend_code" \
+"https://api.accounts.firefox.com/v1/msisdn/resend_code" \
 -H 'Authorization: Hawk id="d4c5b1e3f5791ef83896c27519979b93a45e6d0da34c7509c5632ac35b28b48d", ts="1373391043", nonce="ohQjqb", hash="vBODPWhDhiRWM4tmI9qp+np+3aoqEFzdGuGk0h7bh9w=", mac="LAnpP3P2PXelC6hUoUaHP72nCqY5Iibaa3eeiGBqIIU="' \
 -d '{
   "msisdn": "+442071838750"
@@ -138,7 +138,7 @@ The request must include a Hawk header that authenticates the request (including
 curl -v \
 -X POST \
 -H "Content-Type: application/json" \
-"https://accounts.firefox.com/v1/msisdn/destroy" \
+"https://api.accounts.firefox.com/v1/msisdn/destroy" \
 -H 'Authorization: Hawk id="d4c5b1e3f5791ef83896c27519979b93a45e6d0da34c7509c5632ac35b28b48d", ts="1373391043", nonce="ohQjqb", hash="vBODPWhDhiRWM4tmI9qp+np+3aoqEFzdGuGk0h7bh9w=", mac="LAnpP3P2PXelC6hUoUaHP72nCqY5Iibaa3eeiGBqIIU="' \
 -d '{
   "msisdn": "+442071838750"
