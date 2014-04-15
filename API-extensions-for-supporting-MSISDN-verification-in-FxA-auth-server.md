@@ -6,7 +6,7 @@
 
 ## POST /v1/msisdn/register
 
-Starts the registration of an MSISDN in E.164 format. This will trigger a verification code to be sent to the MSISDN via SMS.
+Starts the registration of a MSISDN in E.164 format. This will trigger a verification code to be sent to the MSISDN via SMS.
 
 ___Parameters___
 * msisdn - a MSISDN in E.164 format
@@ -35,9 +35,9 @@ Successful requests will produce a "200 OK" response with following format:
 
 ## POST /v1/msisdn/verify_code
 
-:lock: HAWK-authenticated with an `msisdnSessionToken`.
+:lock: HAWK-authenticated with a `msisdnSessionToken`.
 
-This verifies the SMS code sent to an MSISDN. The server is given a public key, and returns a signed certificate using the same JWT-like mechanism as a BrowserID primary IdP would (see the [browserid-certifier project](https://github.com/mozilla/browserid-certifier for details)). The signed certificate includes a `principal.email` property to indicate a "Firefox Account-like" identifier (a uuid at the account server's primary domain). TODO: add discussion about how this id will likely *not* be stable for repeated calls to this endpoint with the same MSISDN (alone), but probably stable for repeated calls with the same MSISDN+`msisdnSessionToken`.
+This verifies the SMS code sent to a MSISDN. The server is given a public key, and returns a signed certificate using the same JWT-like mechanism as a BrowserID primary IdP would (see the [browserid-certifier project](https://github.com/mozilla/browserid-certifier for details)). The signed certificate includes a `principal.email` property to indicate a "Firefox Account-like" identifier (a uuid at the account server's primary domain). TODO: add discussion about how this id will likely *not* be stable for repeated calls to this endpoint with the same MSISDN (alone), but probably stable for repeated calls with the same MSISDN+`msisdnSessionToken`.
 
 ___Parameters___
 * msisdn - a MSISDN in E.164 format
@@ -91,7 +91,7 @@ The signed certificate includes these additional claims:
 
 ## POST /v1/msisdn/resend_code
 
-:lock: HAWK-authenticated with an `msisdnSessionToken`.
+:lock: HAWK-authenticated with a `msisdnSessionToken`.
 
 This triggers the sending of an SMS code the MSISDN registered in /v1/msisdn/register. 
 
@@ -123,7 +123,7 @@ Successful requests will produce a "200 OK" response with following format:
 
 ## POST /v1/msisdn/destroy
 
-:lock: HAWK-authenticated with an `msisdnSessionToken`.
+:lock: HAWK-authenticated with a `msisdnSessionToken`.
 
 This completely removes a previously registered MSISDN.
 
