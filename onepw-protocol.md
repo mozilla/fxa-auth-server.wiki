@@ -103,7 +103,7 @@ The client will use keyFetchToken (as described below) to obtain `kA` and `wrap(
 
 [[images/onepw-keys.png]]
 
-During the `/account/login?keys=true` call, the server extracts a second value from its HKDF call named `wrapwrapKey`. It uses `wrapwrapKey` to unwrap `wrap(wrap(kB))` from its database (with a simple XOR) to derive `wrap(kB)` and holds this temporarily in memory (*not* in the database).
+During the `/account/login?keys=true` call, the server extracts a second value from its HKDF call named `wrapwrapKey`. It uses `wrapwrapKey` to unwrap `wrap(wrap(kB))` from its database (with a simple XOR) to derive `wrap(kB)` and holds this temporarily in memory (it is never written to the database unencrypted).
 
 The server then uses `keyFetchToken` to derive `tokenID`, `reqHMACkey`, and `keyRequestKey`. `keyRequestKey` is used to derive `respHMACkey` and `respXORkey`. The server concatenates `kA` and the temporary copy of `wrap(kB)`, then encrypts the pair by XORing it with `respXORkey`, and attaches a MAC generated with `respHMACkey`. It stores (`reqHMACkey`, `encryptedResponse`) in a short-lived database table indexed by `tokenID`, and returns `sessionToken` and `keyFetchToken` to the client.
 
