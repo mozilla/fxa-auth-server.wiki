@@ -16,6 +16,8 @@ A slightly more complex protocol is used to obtain the sync encryption keys.
 
 The server remembers several secrets per client. The main one is the "verifier hash", which is used to test the client's knowledge of the account password. The other two secrets are `kA` and `wrap(wrap(kB))`: `kA` is the class-A sync key (for data which can be recovered through an email challenge link), and `wrap(wrap(kB))` is unwrapped by the client to get `kB` (for data which can only be recovered by knowledge of the password).
 
+Note that the class-A key is not currently used for any sync data.
+
 ## Client-Side Key Stretching
 
 "Key Stretching" is the practice of running a password through a computationally-expensive one-way function before using it for encryption or authentication. The goal is to make brute-force dictionary attacks more expensive, by raising the cost of testing each guess.
@@ -612,7 +614,7 @@ reqHMACkey:
 
 This defines some of the jargon we've developed for this protocol.
 
-* data classes: each type of browser data (bookmarks, passwords, history, etc) can be assigned, by the user, to either class-A or class-B
+* data classes: each type of browser data (bookmarks, passwords, history, etc) can be assigned, by the user, to either class-A or class-B.  Note that this user selection is not yet implemented by Firefox, and all data types are treated as class-B by default.
 * class-A: data assigned to this class can be recovered, even if the user forgets their password, by proving control over an email address and resetting the account. It can also be read by Mozilla (since it runs the keyserver and knows kA), or by the user's IdP (by resetting the account without the user's permission).
 * class-B: data in this class cannot be recovered if the password is forgotten. It cannot be read by the IdP. Mozilla (via the keyserver) cannot read this data, but can attempt a brute-force dictionary attack against the password.
 * kA: the master key for data stored as "class-A", a 32-byte binary string. Individual encryption keys for different datatypes are derived from kA.
