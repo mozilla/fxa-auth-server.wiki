@@ -1,0 +1,1 @@
+* [OAuth Design Doc](https://github.com/mozilla/fxa-oauth-server/wiki/oauth-design)
